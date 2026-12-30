@@ -1,0 +1,184 @@
+mod camera;
+mod content;
+mod control;
+mod graphics;
+mod input;
+mod screenshot;
+mod terrain;
+mod ui;
+mod vehicle;
+
+use avian3d::prelude::*;
+use bevy::{prelude::*, time::Fixed};
+
+use camera::{CameraMode, spawn_camera, update_camera};
+use content::Content;
+use control::{ControlSettings, apply_commands, setup_control};
+use graphics::{desert_texture, hex_color, rock_mesh};
+use input::GameInput;
+use screenshot::{ScreenshotSettings, screenshot_controls};
+use terrain::{build_terrain, height_at};
+use ui::{spawn_hud, update_hud};
+use vehicle::{
+    FIXED_HZ, Vehicle, apply_impact_requests, recover_vehicle, spawn_vehicle, update_deformation,
+    update_wheel_visuals, vehicle_physics,
+};
+
+fn main() {
+    let content = Content::load().unwrap_or_else(|error| panic!("{error}"));
+    let screenshot_settings =
+        ScreenshotSettings::from_args().unwrap_or_else(|error| panic!("{error}"));
+    let control_settings = ControlSettings::from_args().unwrap_or_else(|error| panic!("{error}"));
+    let initial_camera = if screenshot_settings.start_chase {
+        CameraMode::Chase
+    } else {
+        CameraMode::FirstPerson
+    };
+    App::new()
+        .add_plugins((
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: format!("Racetral — {}", content.map.name),
+                    resolution: (1280, 720).into(),
+                    ..default()
+                }),
+                ..default()
+            }),
+            PhysicsPlugins::default(),
+        ))
+        .insert_resource(content.clone())
+        .insert_resource(ClearColor(hex_color(&content.map.sky_color)))
+        .insert_resource(GlobalAmbientLight {
+            color: hex_color(&content.map.sun_color),
+            brightness: 180.0,
+            ..default()
+        })
+        .insert_resource(initial_camera)
+        .insert_resource(screenshot_settings)
+        .insert_resource(control_settings)
+        .insert_resource(GameInput::default())
+        .insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
+        .insert_resource(SubstepCount(2))
+        .add_systems(Startup, (setup, setup_control).chain())
+        .add_systems(
+            FixedPostUpdate,
+            (
+                recover_vehicle.before(PhysicsSystems::StepSimulation),
+                vehicle_physics
+                    .after(recover_vehicle)
+                    .before(PhysicsSystems::StepSimulation),
+            ),
+        )
+        .add_systems(
+            FixedPostUpdate,
+            wrap_vehicles.after(PhysicsSystems::Writeback),
+        )
+        .add_systems(
+            Update,
+            (
+                input::begin_frame,
+                apply_commands,
+                update_camera,
+                update_wheel_visuals,
+                apply_impact_requests,
+                update_deformation,
+                update_hud,
+                screenshot_controls,
+                exit_on_escape,
+            )
+                .chain(),
+        )
+        .run();
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    content: Res<Content>,
+) {
+    let map = &content.map;
+    let geometry = build_terrain(map);
+    let terrain_material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(images.add(desert_texture())),
+        perceptual_roughness: 0.98,
+        ..default()
+    });
+    let terrain_collider = Collider::trimesh(geometry.vertices.clone(), geometry.indices.clone());
+    commands.spawn((
+        RigidBody::Static,
+        terrain_collider,
+        Mesh3d(meshes.add(geometry.mesh)),
+        MeshMaterial3d(terrain_material),
+        Name::new(format!("Terrain — {} — {}", map.id, map.name)),
+    ));
+
+    let rock_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.30, 0.20, 0.15),
+        perceptual_roughness: 0.94,
+        ..default()
+    });
+    for (index, rock) in map.rocks.iter().enumerate() {
+        let x = rock.position[0];
+        let z = rock.position[1];
+        let base = height_at(map, x, z);
+        commands.spawn((
+            RigidBody::Static,
+            Collider::cylinder(rock.radius * 0.86, rock.height),
+            Mesh3d(meshes.add(rock_mesh(index as u32 + map.seed))),
+            MeshMaterial3d(rock_material.clone()),
+            Transform::from_xyz(x, base + rock.height * 0.5, z).with_scale(Vec3::new(
+                rock.radius,
+                rock.height * 0.55,
+                rock.radius,
+            )),
+            Name::new(format!("Boulder {}", index + 1)),
+        ));
+    }
+
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 4_200.0,
+            color: hex_color(&map.sun_color),
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(35.0, 55.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Name::new("Desert sun"),
+    ));
+
+    let spawn_x = map.spawn[0] + content.vehicle.spawn[0];
+    let spawn_z = map.spawn[1] + content.vehicle.spawn[1];
+    let spawn = Vec3::new(spawn_x, height_at(map, spawn_x, spawn_z) + 1.25, spawn_z);
+    spawn_vehicle(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        content.vehicle.clone(),
+        spawn,
+    );
+    spawn_camera(&mut commands, &content);
+    spawn_hud(&mut commands, &mut images, &content);
+}
+
+fn wrap_vehicles(
+    content: Res<Content>,
+    mut vehicles: Query<(&mut Position, &mut Transform), With<Vehicle>>,
+) {
+    for (mut position, mut transform) in &mut vehicles {
+        let original = position.0;
+        let wrapped = content.map.wrap_position(original);
+        if (wrapped.x - original.x).abs() > 0.001 || (wrapped.z - original.z).abs() > 0.001 {
+            position.0 = wrapped;
+            transform.translation = wrapped;
+        }
+    }
+}
+
+fn exit_on_escape(keyboard: Res<GameInput>, mut exit: MessageWriter<AppExit>) {
+    if keyboard.just_pressed(KeyCode::Escape) {
+        exit.write(AppExit::Success);
+    }
+}

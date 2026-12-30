@@ -1,0 +1,368 @@
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::{
+        fs::{FileTypeExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+    time::Duration,
+};
+
+use avian3d::prelude::Position;
+use bevy::prelude::*;
+
+use crate::{
+    camera::CameraMode, input::GameInput, screenshot::request_screenshot, vehicle::Vehicle,
+};
+
+#[derive(Resource, Clone, Debug, Default)]
+pub struct ControlSettings {
+    pub socket_path: Option<PathBuf>,
+}
+
+impl ControlSettings {
+    pub fn from_args() -> Result<Self, String> {
+        let mut settings = Self::default();
+        let mut args = env::args().skip(1);
+        while let Some(argument) = args.next() {
+            match argument.as_str() {
+                "--control-socket" => {
+                    let path = args
+                        .next()
+                        .ok_or_else(|| "--control-socket requires a socket path".to_string())?;
+                    settings.socket_path = Some(PathBuf::from(path));
+                }
+                // These options have values, but are parsed by the screenshot
+                // options module. Skip them while looking for the socket flag.
+                "--screenshot-path" | "--screenshot-delay" => {
+                    args.next();
+                }
+                _ => {}
+            }
+        }
+        Ok(settings)
+    }
+}
+
+#[derive(Resource)]
+pub struct ControlChannel {
+    receiver: Mutex<Receiver<ControlMessage>>,
+    pub socket_path: PathBuf,
+}
+
+struct ControlMessage {
+    command: ControlCommand,
+    response: Option<Sender<String>>,
+}
+
+#[derive(Debug)]
+enum ControlCommand {
+    SetKey(KeyCode, bool),
+    Tap(KeyCode),
+    Throttle(f32),
+    Steer(f32),
+    Brake(f32),
+    Handbrake(bool),
+    Camera(CameraCommand),
+    Recover,
+    Screenshot(PathBuf),
+    Status,
+    Quit,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CameraCommand {
+    FirstPerson,
+    Chase,
+    Toggle,
+}
+
+impl ControlChannel {
+    pub fn bind(path: &Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create control socket directory: {error}"))?;
+        }
+        if path.exists() {
+            let metadata = fs::symlink_metadata(path)
+                .map_err(|error| format!("cannot inspect control socket path: {error}"))?;
+            if !metadata.file_type().is_socket() {
+                return Err(format!(
+                    "refusing to replace non-socket file: {}",
+                    path.display()
+                ));
+            }
+            if UnixStream::connect(path).is_ok() {
+                return Err(format!(
+                    "control socket is already in use: {}",
+                    path.display()
+                ));
+            }
+            fs::remove_file(path)
+                .map_err(|error| format!("cannot remove stale control socket: {error}"))?;
+        }
+        let listener = UnixListener::bind(path)
+            .map_err(|error| format!("cannot bind control socket {}: {error}", path.display()))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+            .map_err(|error| format!("cannot secure control socket: {error}"))?;
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                match stream {
+                    Ok(stream) => {
+                        let sender = sender.clone();
+                        thread::spawn(move || handle_client(stream, sender));
+                    }
+                    Err(error) => error!("control socket accept error: {error}"),
+                }
+            }
+        });
+        Ok(Self {
+            receiver: Mutex::new(receiver),
+            socket_path: path.to_path_buf(),
+        })
+    }
+}
+
+impl Drop for ControlChannel {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.socket_path);
+    }
+}
+
+fn handle_client(stream: UnixStream, sender: Sender<ControlMessage>) {
+    let mut writer = match stream.try_clone() {
+        Ok(writer) => writer,
+        Err(error) => {
+            error!("control client clone error: {error}");
+            return;
+        }
+    };
+    let reader = BufReader::new(stream);
+    for line in reader.lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(error) => {
+                error!("control client read error: {error}");
+                return;
+            }
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let command = match parse_command(&line) {
+            Ok(command) => command,
+            Err(error) => {
+                let _ = writeln!(writer, "error {error}");
+                let _ = writer.flush();
+                continue;
+            }
+        };
+        let is_status = matches!(command, ControlCommand::Status);
+        let (response_sender, response_receiver) = mpsc::channel();
+        let message = ControlMessage {
+            command,
+            response: is_status.then_some(response_sender),
+        };
+        if sender.send(message).is_err() {
+            return;
+        }
+        if is_status {
+            let response = response_receiver
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or_else(|_| "error status response timed out".into());
+            let _ = writeln!(writer, "{response}");
+            let _ = writer.flush();
+        } else {
+            let _ = writeln!(writer, "ok");
+            let _ = writer.flush();
+        }
+    }
+}
+
+fn parse_command(line: &str) -> Result<ControlCommand, String> {
+    let mut parts = line.split_whitespace();
+    let command = parts.next().unwrap_or_default();
+    match command {
+        "throttle" => Ok(ControlCommand::Throttle(parse_unit(
+            parts.next(),
+            -1.0,
+            1.0,
+        )?)),
+        "steer" => Ok(ControlCommand::Steer(parse_unit(parts.next(), -1.0, 1.0)?)),
+        "brake" => Ok(ControlCommand::Brake(parse_unit(parts.next(), 0.0, 1.0)?)),
+        "handbrake" => Ok(ControlCommand::Handbrake(parse_bool(parts.next())?)),
+        "camera" => {
+            let mode = parts.next().unwrap_or("toggle").to_ascii_lowercase();
+            match mode.as_str() {
+                "first" | "firstperson" | "first-person" => {
+                    Ok(ControlCommand::Camera(CameraCommand::FirstPerson))
+                }
+                "chase" => Ok(ControlCommand::Camera(CameraCommand::Chase)),
+                "toggle" => Ok(ControlCommand::Camera(CameraCommand::Toggle)),
+                _ => Err("camera must be first, chase, or toggle".into()),
+            }
+        }
+        "recover" | "flip" => Ok(ControlCommand::Recover),
+        "screenshot" => {
+            let path = parts
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("screenshots/programmatic.png"));
+            Ok(ControlCommand::Screenshot(path))
+        }
+        "status" => Ok(ControlCommand::Status),
+        "quit" | "exit" => Ok(ControlCommand::Quit),
+        "key" => {
+            let key = parse_key(parts.next().ok_or("key requires a key name")?)?;
+            match parts.next().unwrap_or("tap").to_ascii_lowercase().as_str() {
+                "down" | "press" => Ok(ControlCommand::SetKey(key, true)),
+                "up" | "release" => Ok(ControlCommand::SetKey(key, false)),
+                "tap" => Ok(ControlCommand::Tap(key)),
+                _ => Err("key action must be down, up, or tap".into()),
+            }
+        }
+        _ => Err(format!("unknown command: {command}")),
+    }
+}
+
+fn parse_unit(value: Option<&str>, minimum: f32, maximum: f32) -> Result<f32, String> {
+    let value = value
+        .ok_or("missing numeric value")?
+        .parse::<f32>()
+        .map_err(|_| "invalid numeric value".to_string())?;
+    if !value.is_finite() || value < minimum || value > maximum {
+        return Err(format!("value must be between {minimum} and {maximum}"));
+    }
+    Ok(value)
+}
+
+fn parse_bool(value: Option<&str>) -> Result<bool, String> {
+    match value.unwrap_or("1").to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Ok(true),
+        "0" | "false" | "off" | "no" => Ok(false),
+        _ => Err("expected 0/1, true/false, on/off, or yes/no".into()),
+    }
+}
+
+fn parse_key(value: &str) -> Result<KeyCode, String> {
+    match value.to_ascii_lowercase().as_str() {
+        "w" | "keyw" => Ok(KeyCode::KeyW),
+        "a" | "keya" => Ok(KeyCode::KeyA),
+        "s" | "keys" => Ok(KeyCode::KeyS),
+        "d" | "keyd" => Ok(KeyCode::KeyD),
+        "c" | "keyc" => Ok(KeyCode::KeyC),
+        "r" | "keyr" => Ok(KeyCode::KeyR),
+        "space" | "spacebar" => Ok(KeyCode::Space),
+        "f2" => Ok(KeyCode::F2),
+        "f12" => Ok(KeyCode::F12),
+        "escape" | "esc" => Ok(KeyCode::Escape),
+        "arrowup" | "up" => Ok(KeyCode::ArrowUp),
+        "arrowdown" | "down" => Ok(KeyCode::ArrowDown),
+        "arrowleft" | "left" => Ok(KeyCode::ArrowLeft),
+        "arrowright" | "right" => Ok(KeyCode::ArrowRight),
+        _ => Err(format!("unsupported key: {value}")),
+    }
+}
+
+pub fn setup_control(mut commands: Commands, settings: Res<ControlSettings>) {
+    let Some(path) = settings.socket_path.clone() else {
+        return;
+    };
+    match ControlChannel::bind(&path) {
+        Ok(channel) => {
+            info!("Programmatic control listening on {}", path.display());
+            commands.insert_resource(channel);
+        }
+        Err(error) => error!("{error}"),
+    }
+}
+
+pub fn apply_commands(
+    mut commands: Commands,
+    channel: Option<Res<ControlChannel>>,
+    mut input: ResMut<GameInput>,
+    mut camera: ResMut<CameraMode>,
+    vehicles: Query<(&Vehicle, &Position)>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(channel) = channel else {
+        return;
+    };
+    let messages = {
+        let receiver = channel.receiver.lock().unwrap();
+        let mut messages = Vec::new();
+        while let Ok(message) = receiver.try_recv() {
+            messages.push(message);
+        }
+        messages
+    };
+    for message in messages {
+        let ControlMessage { command, response } = message;
+        match command {
+            ControlCommand::SetKey(key, pressed) => input.set_programmatic(key, pressed),
+            ControlCommand::Tap(key) => input.tap_programmatic(key),
+            ControlCommand::Throttle(value) => input.set_throttle(value),
+            ControlCommand::Steer(value) => input.set_steering(value),
+            ControlCommand::Brake(value) => input.set_brake(value),
+            ControlCommand::Handbrake(value) => input.set_handbrake(value),
+            ControlCommand::Camera(command) => {
+                *camera = match command {
+                    CameraCommand::FirstPerson => CameraMode::FirstPerson,
+                    CameraCommand::Chase => CameraMode::Chase,
+                    CameraCommand::Toggle => match *camera {
+                        CameraMode::FirstPerson => CameraMode::Chase,
+                        CameraMode::Chase => CameraMode::FirstPerson,
+                    },
+                };
+            }
+            ControlCommand::Recover => input.tap_programmatic(KeyCode::KeyR),
+            ControlCommand::Screenshot(path) => request_screenshot(&mut commands, path),
+            ControlCommand::Status => {
+                if let Some(response) = response {
+                    let status = if let Some((vehicle, position)) = vehicles.iter().next() {
+                        format!(
+                            "ok speed={:.2} x={:.2} y={:.2} z={:.2} gear={}",
+                            vehicle.speed,
+                            position.0.x,
+                            position.0.y,
+                            position.0.z,
+                            if vehicle.reverse { "R" } else { "D" }
+                        )
+                    } else {
+                        "error vehicle is not ready".into()
+                    };
+                    let _ = response.send(status);
+                }
+            }
+            ControlCommand::Quit => {
+                exit.write(AppExit::Success);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_programmatic_commands() {
+        assert!(matches!(
+            parse_command("throttle 0.75"),
+            Ok(ControlCommand::Throttle(0.75))
+        ));
+        assert!(matches!(
+            parse_command("camera chase"),
+            Ok(ControlCommand::Camera(CameraCommand::Chase))
+        ));
+        assert!(parse_command("steer 4").is_err());
+        assert!(parse_key("w").is_ok());
+    }
+}

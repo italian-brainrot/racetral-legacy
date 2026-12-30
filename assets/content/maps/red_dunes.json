@@ -1,0 +1,27 @@
+{
+  "id": "red_dunes",
+  "name": "Red Dunes",
+  "size": 320.0,
+  "grid_resolution": 160,
+  "seed": 17,
+  "spawn": [0.0, 0.0],
+  "sky_color": "#83b9c9",
+  "fog_color": "#d4aa82",
+  "sun_color": "#fff0d2",
+  "terrain": {
+    "base_height": 0.0,
+    "dune_height": 3.8,
+    "roughness": 0.65,
+    "flat_spawn_radius": 18.0
+  },
+  "ramps": [
+    { "position": [0.0, -34.0], "size": [7.0, 12.0], "height": 2.8, "rotation": 0.0 },
+    { "position": [48.0, 28.0], "size": [6.0, 10.0], "height": 2.2, "rotation": 0.65 }
+  ],
+  "rocks": [
+    { "position": [-24.0, -18.0], "radius": 2.2, "height": 3.4 },
+    { "position": [29.0, -12.0], "radius": 1.5, "height": 2.4 },
+    { "position": [-42.0, 35.0], "radius": 3.0, "height": 4.8 },
+    { "position": [62.0, -42.0], "radius": 2.0, "height": 3.1 }
+  ]
+}

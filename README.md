@@ -1,0 +1,51 @@
+# Racetral
+
+A modern reimagining of 1nsane, built with Bevy and Avian. This first milestone
+is a single-player free-roam prototype with one data-driven off-road pickup and
+one seamless desert map.
+
+## Run
+
+```sh
+cargo run
+```
+
+Controls:
+
+- **W / S** — throttle; brake and reverse
+- **A / D** — steer
+- **Space** — handbrake
+- **C** — first-person / chase camera
+- **R** — flip the vehicle upright at its current position
+- **F2 / F12** — save a PNG screenshot in `screenshots/`
+- **Escape** — quit
+
+The default camera is a hood-mounted first-person view. The chase camera is
+intended for inspecting the model and tuning the suspension.
+
+## Current milestone
+
+- Fixed-step rigid-body chassis with four raycast suspension struts
+- Wheel angular dynamics, tire slip, braking, reverse, and handbrake
+- Procedural low-poly pickup, roll cage, spare wheel, and articulated wheels
+- Periodic heightfield terrain with ramps and solid rock colliders
+- Spring-damper visual body deformation and impact feedback
+- First-person and chase cameras, speed/gear HUD, and minimap
+- In-engine GPU screenshot capture, including unfocused automatic capture
+- Local Unix-socket programmatic driving, camera, screenshot, status, and quit
+
+No AI opponents or race modes are enabled yet. The vehicle and map JSON files in
+`assets/content/` are the first modding interface; see `assets/content/README.md`.
+See `CONTROL.md` for the focus-free socket protocol and screenshot CLI options.
+
+## Development
+
+```sh
+cargo fmt
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+Physics runs at 120 Hz. The chassis uses Avian for collision and spatial queries;
+the tire and suspension model is implemented in `src/vehicle.rs` so it can be
+replaced or extended independently of rendering.

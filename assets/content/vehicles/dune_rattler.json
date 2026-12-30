@@ -1,0 +1,20 @@
+{
+  "id": "dune_rattler",
+  "name": "Dune Rattler",
+  "description": "Light rear-wheel-drive off-road pickup",
+  "mass": 1180.0,
+  "engine_torque": 760.0,
+  "wheel_radius": 0.43,
+  "wheel_width": 0.34,
+  "wheelbase": 2.65,
+  "track_width": 1.72,
+  "suspension_rest_length": 0.58,
+  "suspension_travel": 0.24,
+  "spring_rate": 31000.0,
+  "damper": 3400.0,
+  "tire_friction": 1.28,
+  "steering_angle": 0.56,
+  "body_color": "#d99a38",
+  "accent_color": "#26343a",
+  "spawn": [0.0, 0.0]
+}
