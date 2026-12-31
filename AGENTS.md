@@ -14,12 +14,14 @@ Racetral is a racing game and a modern reimagination of 1nsane (2000 video game)
 
 ## Vehicles
 
-The focus will be on adding a huge variety of vehicles including a lot of unusual ones, for example dump truck, WW1 tank, dragster, a road roller, a robot walker, and so on. We will use simple low poly models like in 1nsane. All vehicles have 1st person camera.
+The focus will be on adding a huge variety of vehicles including a lot of unusual ones, for example dump truck, WW1 tank, dragster, a road roller, a robot walker, and so on. We will use simple, but realistic low poly models like in 1nsane, and we can have higher quality wheels and textures. All vehicles have 1st person camera.
 
 ## Physics
 
-- Satisfying driving physics, closer to a simulator than 1nsane. A car should move and turn due to tire spin, not from a scripted impulse.
+- Satisfying driving physics, closer to a simulator than 1nsane. A car should move and turn due to wheel spin, not from a force. Scripted forces should be minimized.
+- Allowed "scripted" physics forces: wheel spin itself; pressing the key to flip the vehicle; forces from parts such as like propellers, jet engines, mechanical bearings; downforce.
 - Like in 1nsane, the vehicles have soft body physics for deformation. There is no HP or engine damage.
+- Wheels (or other modes of locomotion like tracks) should also have satisfying soft body physics to simulate tires.
 - Wheels falling off should be rare and only triggered by extreme impacts.
 
 ## Gameplay
