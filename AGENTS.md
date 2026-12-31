@@ -23,6 +23,7 @@ The focus will be on adding a huge variety of vehicles including a lot of unusua
 - Like in 1nsane, the vehicles have soft body physics for deformation. There is no HP or engine damage.
 - Wheels (or other modes of locomotion like tracks) should also have satisfying soft body physics to simulate tires.
 - Wheels falling off should be rare and only triggered by extreme impacts.
+- The physical shape of an object should match the visual shape well, including with deformations.
 
 ## Gameplay
 
@@ -68,4 +69,5 @@ In free play you pick any unlocked car, map, select any gamemode, and you can pi
 
 - Game engine - bevy (Rust).
 - To simplify the development of large amount of content, everything should be moddable, and all base content in the game should also be implemented as mods. Make it easy to add new vehicles, maps and other types of content.
+- All screenshot/keypress tests should be performed through special API in game, not by sending commands to window manager.
 - This is a big project and we will be working on it in increments.
