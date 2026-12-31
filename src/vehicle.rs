@@ -5,6 +5,7 @@ use bevy::{
     gltf::{GltfAssetLabel, GltfMaterialName},
     mesh::VertexAttributeValues,
     prelude::*,
+    time::Fixed,
 };
 
 use crate::{
@@ -16,6 +17,9 @@ use crate::{
 pub const FIXED_HZ: f64 = 120.0;
 const GRAVITY: f32 = 9.81;
 const WHEEL_INERTIA: f32 = 3.8;
+/// A small tolerance for triangle edges; it is not extra suspension travel.
+const SUSPENSION_CONTACT_EPSILON: f32 = 0.02;
+const MAX_SUSPENSION_VELOCITY: f32 = 40.0;
 
 #[derive(Component)]
 pub struct Vehicle {
@@ -67,6 +71,76 @@ pub struct WheelState {
     pub contact: bool,
     pub load: f32,
     pub steer: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SuspensionSample {
+    length: f32,
+    compression: f32,
+    compression_velocity: f32,
+    normal_force: f32,
+}
+
+/// Convert a ray hit into a suspension sample. A ray beyond the wheel's
+/// actual reach is not a contact: the extra ray length must not turn a falling
+/// chassis into a damped glider.
+fn sample_suspension(
+    definition: &VehicleDefinition,
+    hit_distance: f32,
+    mount_velocity: Vec3,
+    ray_direction: Vec3,
+    normal: Vec3,
+) -> Option<SuspensionSample> {
+    let max_length = definition.suspension_rest_length + definition.suspension_travel;
+    let max_hit_distance = max_length + definition.wheel_radius;
+    let ray_normal = normal.dot(ray_direction);
+    if !hit_distance.is_finite()
+        || hit_distance < 0.0
+        || hit_distance > max_hit_distance + SUSPENSION_CONTACT_EPSILON
+        || ray_normal >= -0.001
+    {
+        return None;
+    }
+
+    let length = (hit_distance - definition.wheel_radius).clamp(0.12, max_length);
+    let compression =
+        (definition.suspension_rest_length - length).clamp(0.0, definition.suspension_travel);
+    // For a static surface, the intersection point moves tangent to the
+    // surface. Projecting mount velocity onto the normal and ray gives the
+    // rate of suspension compression, including the terrain moving beneath
+    // the wheel. On a descending slope this can be extension even while the
+    // chassis itself is falling; treating -mount_velocity.y as compression
+    // would then apply a phantom upward damper force.
+    let compression_velocity = (mount_velocity.dot(normal) / ray_normal)
+        .clamp(-MAX_SUSPENSION_VELOCITY, MAX_SUSPENSION_VELOCITY);
+    let normal_force =
+        (definition.spring_rate * compression + definition.damper * compression_velocity).max(0.0);
+
+    Some(SuspensionSample {
+        length,
+        compression,
+        compression_velocity,
+        normal_force,
+    })
+}
+
+fn release_wheel(wheel: &mut WheelState, definition: &VehicleDefinition, dt: f32) {
+    wheel.contact = false;
+    wheel.load = 0.0;
+    wheel.compression = 0.0;
+    wheel.suspension_length = definition.suspension_rest_length + definition.suspension_travel;
+    wheel.angle += wheel.omega * dt;
+    wheel.omega *= (1.0 - dt * 0.35).max(0.0);
+}
+
+/// Build an orthonormal tire basis in the contact plane. Using the chassis
+/// forward vector directly would give tire forces a vertical component when
+/// the chassis and terrain have different pitches.
+fn tire_basis(rotation: Quat, steer: f32, normal: Vec3) -> (Vec3, Vec3) {
+    let raw_forward = rotation * (Quat::from_rotation_y(steer) * Vec3::NEG_Z).normalize();
+    let forward = (raw_forward - normal * raw_forward.dot(normal)).normalize_or(raw_forward);
+    let right = forward.cross(normal).normalize_or(Vec3::X);
+    (forward, right)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -391,9 +465,9 @@ pub fn vehicle_physics(
     mut vehicles: Query<(Entity, Forces, &mut Vehicle)>,
     spatial_query: SpatialQuery,
     keyboard: Res<GameInput>,
-    time: Res<Time>,
+    time: Res<Time<Fixed>>,
 ) {
-    let dt = time.delta_secs().clamp(0.001, 1.0 / 60.0);
+    let dt = time.delta_secs().clamp(0.001, 0.05);
     let throttle_axis = keyboard.throttle_axis();
     let steer_axis = keyboard.steering_axis();
     let brake_axis = keyboard.brake_axis();
@@ -454,53 +528,45 @@ pub fn vehicle_physics(
             let max_distance = definition.suspension_rest_length
                 + definition.suspension_travel
                 + definition.wheel_radius
-                + 0.45;
+                + SUSPENSION_CONTACT_EPSILON;
             let hit = spatial_query.cast_ray(mount, ray_direction, max_distance, false, &filter);
             let wheel = &mut wheels[index];
             wheel.steer = if index < 2 { vehicle.steering } else { 0.0 };
 
             let Some(hit) = hit else {
-                wheel.contact = false;
-                wheel.load = 0.0;
-                wheel.suspension_length =
-                    definition.suspension_rest_length + definition.suspension_travel;
-                wheel.omega *= (1.0 - dt * 0.35).max(0.0);
+                release_wheel(wheel, &definition, dt);
                 continue;
             };
             let normal = hit.normal.normalize_or(Vec3::Y);
             if normal.dot(up) < 0.15 {
-                wheel.contact = false;
-                wheel.load = 0.0;
+                release_wheel(wheel, &definition, dt);
                 continue;
             }
             if normal.dot(up) < 0.72 {
                 vehicle.surface = Surface::Rock;
             }
 
-            let contact_point = mount + direction * hit.distance;
-            let suspension_length = (hit.distance - definition.wheel_radius).clamp(
-                0.12,
-                definition.suspension_rest_length + definition.suspension_travel,
-            );
-            let compression = (definition.suspension_rest_length - suspension_length)
-                .clamp(0.0, definition.suspension_travel);
             let mount_velocity = linear_velocity + angular_velocity.cross(mount - position);
-            let compression_velocity = -mount_velocity.dot(up);
-            let spring_force = (definition.spring_rate * compression
-                + definition.damper * compression_velocity)
-                .max(0.0);
-            let normal_force = spring_force.max(0.0);
+            let Some(sample) =
+                sample_suspension(&definition, hit.distance, mount_velocity, direction, normal)
+            else {
+                release_wheel(wheel, &definition, dt);
+                continue;
+            };
+            let contact_point = mount + direction * hit.distance;
+            let suspension_length = sample.length;
+            let compression = sample.compression;
+            let compression_velocity = sample.compression_velocity;
+            let normal_force = sample.normal_force;
             wheel.contact = true;
             wheel.suspension_length = suspension_length;
             wheel.compression = compression;
             wheel.load = normal_force;
-            if spring_force > 0.0 {
-                forces.apply_force_at_point(up * spring_force, mount);
+            if normal_force > 0.0 {
+                forces.apply_force_at_point(up * normal_force, mount);
             }
 
-            let wheel_forward =
-                rotation * (Quat::from_rotation_y(wheel.steer) * Vec3::NEG_Z).normalize();
-            let wheel_right = wheel_forward.cross(up).normalize();
+            let (wheel_forward, wheel_right) = tire_basis(rotation, wheel.steer, normal);
             let contact_velocity =
                 linear_velocity + angular_velocity.cross(contact_point - position);
             let wheel_forward_speed = contact_velocity.dot(wheel_forward);
@@ -698,6 +764,116 @@ pub fn recover_vehicle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn vehicle_definition() -> VehicleDefinition {
+        crate::content::Content::load_from(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/content"),
+        )
+        .expect("base vehicle content should load")
+        .vehicle
+    }
+
+    fn grounded_sample(
+        definition: &VehicleDefinition,
+        hit_distance: f32,
+        mount_velocity: Vec3,
+        normal: Vec3,
+    ) -> SuspensionSample {
+        sample_suspension(
+            definition,
+            hit_distance,
+            mount_velocity,
+            Vec3::NEG_Y,
+            normal,
+        )
+        .expect("test ray should be within wheel reach")
+    }
+
+    #[test]
+    fn suspension_rejects_ground_beyond_wheel_reach() {
+        let definition = vehicle_definition();
+        let beyond_reach = definition.suspension_rest_length
+            + definition.suspension_travel
+            + definition.wheel_radius
+            + 0.20;
+        assert!(
+            sample_suspension(
+                &definition,
+                beyond_reach,
+                Vec3::NEG_Y * 5.0,
+                Vec3::NEG_Y,
+                Vec3::Y,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn suspension_extension_does_not_create_upward_damper_force() {
+        let definition = vehicle_definition();
+        let fully_extended_hit = definition.suspension_rest_length
+            + definition.suspension_travel
+            + definition.wheel_radius;
+        let sample = grounded_sample(&definition, fully_extended_hit, Vec3::Y * 2.0, Vec3::Y);
+        assert!(sample.compression_velocity < 0.0);
+        assert_eq!(sample.normal_force, 0.0);
+    }
+
+    #[test]
+    fn landing_on_flat_ground_uses_compression_for_damping() {
+        let definition = vehicle_definition();
+        let compressed_hit = definition.wheel_radius + definition.suspension_rest_length - 0.10;
+        let sample = grounded_sample(&definition, compressed_hit, Vec3::NEG_Y * 5.0, Vec3::Y);
+        assert!(sample.compression_velocity > 0.0);
+        assert!(sample.normal_force > definition.spring_rate * 0.10);
+    }
+
+    #[test]
+    fn descending_terrain_can_extend_a_falling_suspension() {
+        let definition = vehicle_definition();
+        let fully_extended_hit = definition.suspension_rest_length
+            + definition.suspension_travel
+            + definition.wheel_radius;
+        // Height increases with +Z, so driving towards -Z is downhill.
+        let normal = Vec3::new(0.0, 1.0, -0.2).normalize();
+        let sample = grounded_sample(
+            &definition,
+            fully_extended_hit,
+            Vec3::new(0.0, -1.0, -10.0),
+            normal,
+        );
+        assert!(sample.compression_velocity < 0.0);
+        assert_eq!(sample.normal_force, 0.0);
+    }
+
+    #[test]
+    fn ascending_terrain_compresses_a_falling_suspension() {
+        let definition = vehicle_definition();
+        let fully_extended_hit = definition.suspension_rest_length
+            + definition.suspension_travel
+            + definition.wheel_radius;
+        // Height decreases with +Z, so driving towards -Z is uphill.
+        let normal = Vec3::new(0.0, 1.0, 0.2).normalize();
+        let sample = grounded_sample(
+            &definition,
+            fully_extended_hit,
+            Vec3::new(0.0, -1.0, -10.0),
+            normal,
+        );
+        assert!(sample.compression_velocity > 0.0);
+        assert!(sample.normal_force > 0.0);
+    }
+
+    #[test]
+    fn tire_basis_is_tangent_to_the_contact_surface() {
+        let normal = Vec3::new(0.2, 0.9, 0.3).normalize();
+        let (forward, right) = tire_basis(Quat::from_rotation_x(0.35), 0.2, normal);
+        assert!(forward.dot(normal).abs() < 0.0001);
+        assert!(right.dot(normal).abs() < 0.0001);
+        assert!(forward.dot(right).abs() < 0.0001);
+        assert!((forward.length() - 1.0).abs() < 0.0001);
+        assert!((right.length() - 1.0).abs() < 0.0001);
+    }
 
     #[test]
     fn deformation_settles_back_to_rest() {

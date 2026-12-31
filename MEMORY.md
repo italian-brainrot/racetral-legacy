@@ -15,6 +15,11 @@
 - Free roam only; no AI or race modes yet. First-person is the default camera;
   chase view is available with C or `--chase` and is slightly offset for model
   inspection.
+- Suspension rays count as grounded only within actual wheel reach (rest length
+  + travel + radius, plus a small triangle-edge tolerance). Damper velocity is
+  projected from mount velocity onto the hit normal and ray, accounting for terrain
+  motion instead of treating chassis vertical velocity as compression. Tire forces
+  use a basis projected onto the hit surface. `vehicle_physics` uses `Time<Fixed>`.
 
 ## Tools
 
@@ -32,12 +37,14 @@
 
 ## Validation
 
-- `cargo test` (9 tests), including base vehicle JSON and referenced asset checks.
+- `cargo test` (15 tests), including base vehicle JSON, referenced asset checks,
+  and suspension contact, slope-damper, landing, and tire-basis regressions.
 - `cargo clippy --all-targets -- -D warnings`.
 - Blender rebuild and generic export helper verified; linked library paths and
   asset-marked collections checked by reopening the vehicle `.blend`.
-- Live socket test verified acceleration, steering, braking, status, screenshot,
+- Live socket tests verified acceleration, steering, braking, status, screenshot,
   camera/recovery commands, and clean quit without synthetic window input.
+  A final mound/ramp drive and GPU screenshot also passed after the suspension fix.
 - In-engine first-person and three-quarter chase screenshots verified the
   Blender body, shared fixtures, shared wheels, and JSON paint overrides.
 
