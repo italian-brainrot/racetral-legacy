@@ -108,6 +108,21 @@ python3 tools/control.py /tmp/racetral.sock screenshot /tmp/racetral.png
 python3 tools/control.py /tmp/racetral.sock quit
 ```
 
+## Seam regression
+
+With the same headless socket-enabled launch, drive across the +X edge. The
+position should wrap from positive to negative x without losing grounded
+suspension, and a chase/first-person screenshot should show continuous terrain:
+
+```sh
+python3 tools/control.py /tmp/racetral.sock teleport 154 0 -1.57079632679
+python3 tools/control.py /tmp/racetral.sock throttle 1
+sleep 2
+python3 tools/control.py /tmp/racetral.sock status
+python3 tools/control.py /tmp/racetral.sock throttle 0
+python3 tools/control.py /tmp/racetral.sock screenshot /tmp/racetral-seam.png
+```
+
 A gameplay status response includes speed, world position, and the active
 selection, for example:
 

@@ -328,39 +328,60 @@ fn spawn_world(
         ..default()
     });
     let terrain_collider = Collider::trimesh(geometry.vertices.clone(), geometry.indices.clone());
-    commands.spawn((
-        RigidBody::Static,
-        terrain_collider,
-        Mesh3d(meshes.add(geometry.mesh)),
-        MeshMaterial3d(terrain_material),
-        Name::new(format!("Terrain — {} — {}", map.id, map.name)),
-    ));
+    let terrain_mesh = meshes.add(geometry.mesh);
+    let tile_offsets = periodic_tile_offsets(map.size);
+
+    // The car lives in the canonical [-size/2, size/2] tile. Neighbouring
+    // copies provide both the ground and the visible continuation while it
+    // crosses an edge, so wrapping its coordinates never exposes a cliff.
+    // Handles and the collider are shared; only the entity transforms differ.
+    for (tile_index, offset) in tile_offsets.iter().enumerate() {
+        commands.spawn((
+            RigidBody::Static,
+            terrain_collider.clone(),
+            Mesh3d(terrain_mesh.clone()),
+            MeshMaterial3d(terrain_material.clone()),
+            Transform::from_translation(Vec3::new(offset.x, 0.0, offset.y)),
+            GlobalTransform::default(),
+            Name::new(format!(
+                "Terrain — {} — {} — tile {tile_index}",
+                map.id, map.name
+            )),
+        ));
+    }
 
     for (index, rock) in map.rocks.iter().enumerate() {
-        let x = rock.position[0];
-        let z = rock.position[1];
-        let base = height_at(map, x, z);
+        let rock_x = map.wrap_x(rock.position[0]);
+        let rock_z = map.wrap_z(rock.position[1]);
+        let base = height_at(map, rock_x, rock_z);
         let rotation = Quat::from_euler(
             EulerRot::XYZ,
             rock.rotation[0],
             rock.rotation[1],
             rock.rotation[2],
         );
-        commands.spawn((
-            WorldAssetRoot(scene_handle(asset_server, &rock.model)),
-            RigidBody::Static,
-            // Static props use the imported triangles, not a convex hull or
-            // a hand-written primitive. Avian waits for the GLB scene and
-            // attaches each generated collider to its mesh node.
-            static_mesh_collision(),
-            Transform::from_xyz(x, base, z)
-                .with_rotation(rotation)
-                .with_scale(Vec3::from_array(rock.scale)),
-            GlobalTransform::default(),
-            Visibility::Visible,
-            InheritedVisibility::default(),
-            Name::new(format!("Boulder {} — {}", index + 1, rock.model.display())),
-        ));
+        let scene = scene_handle(asset_server, &rock.model);
+        for (tile_index, offset) in tile_offsets.iter().enumerate() {
+            commands.spawn((
+                WorldAssetRoot(scene.clone()),
+                RigidBody::Static,
+                // Static props use the imported triangles, not a convex hull
+                // or a hand-written primitive. Avian waits for each GLB scene
+                // instance and attaches its generated colliders to mesh nodes.
+                static_mesh_collision(),
+                Transform::from_xyz(rock_x + offset.x, base, rock_z + offset.y)
+                    .with_rotation(rotation)
+                    .with_scale(Vec3::from_array(rock.scale)),
+                GlobalTransform::default(),
+                Visibility::Visible,
+                InheritedVisibility::default(),
+                Name::new(format!(
+                    "Boulder {} — {} — tile {tile_index}",
+                    index + 1,
+                    rock.model.display()
+                )),
+            ));
+        }
     }
 
     commands.spawn((
@@ -386,6 +407,19 @@ fn spawn_world(
     );
     spawn_camera(commands, content, render_target);
     spawn_hud(commands, images, content);
+}
+
+/// Return the canonical tile and its eight immediate neighbours. The camera
+/// fog is capped for small maps (see `camera::fog_range`) so this finite 3×3
+/// render set remains sufficient even for the smallest valid map size.
+fn periodic_tile_offsets(size: f32) -> Vec<Vec2> {
+    let mut offsets = Vec::with_capacity(9);
+    for x in -1..=1 {
+        for z in -1..=1 {
+            offsets.push(Vec2::new(x as f32 * size, z as f32 * size));
+        }
+    }
+    offsets
 }
 
 fn wrap_vehicles(

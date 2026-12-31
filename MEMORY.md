@@ -71,6 +71,14 @@
   Point velocities use Avian's center-of-mass frame; inertia and center of mass
   are derived from the generated compound colliders while JSON mass is preserved.
   Spatial queries exclude the complete vehicle hierarchy to avoid self-hits.
+- Periodic maps spawn a canonical terrain/prop tile plus eight neighbours.
+  Terrain mesh, material, and trimesh collider handles are shared by the 3×3
+  transforms; every rock GLB is also instanced with matching static collision.
+  The vehicle remains in canonical wrapped coordinates, while the chase camera
+  and soft bodies compensate for the wrap delta. Ramps evaluate neighbouring
+  periodic images and terrain grain uses integer wave frequencies so heights,
+  normals, and colours match at edges. `camera::fog_range` shortens fog only
+  when needed to keep the finite render set covering small-map views.
 
 ## Tools
 
@@ -107,14 +115,15 @@
 
 ## Validation
 
-- `cargo test` (39 tests), including menu button activation, grid flow,
+- `cargo test` (43 tests), including menu button activation, grid flow,
   generated previews, menu/catalog selection and legacy manifest checks, base
   vehicle/rock JSON and referenced asset checks, exact static
   triangle-mesh collision selection, welded soft-body
   construction, impact response, bounded/static settling,
   suspension contact, slope-damper, landing, tire-basis, forward/reverse
-  rolling resistance, quadratic drag, and chase-camera centering, roll,
-  damping, and map-wrap regressions.
+  rolling resistance, quadratic drag, periodic ramp/normal edge regressions,
+  small-map fog coverage, and chase-camera centering, roll, damping, and
+  map-wrap regressions.
 - `cargo clippy --all-targets -- -D warnings`.
 - Blender rebuild and generic export helper verified; linked library paths and
   asset-marked collections checked by reopening the vehicle and rock `.blend`
@@ -129,6 +138,10 @@
   `recover` returns to the upright ride height y≈1.04; a long drive also crossed
   the map seam without NaNs, and GPU captures passed after the center-of-mass
   correction. The windshield is a thin solid pane with rigid collision.
+- Windowless seam validation drove from x=154 through +X wrapping to negative
+  x with sustained speed and grounded suspension. Chase and first-person GPU
+  captures showed continuous terrain on both sides; a temporary edge rock also
+  exercised copied static-prop collision and was removed afterward.
 - No-display headless runs (`DISPLAY` and `WAYLAND_DISPLAY` unset) verified both
   automatic PNG capture and scripted throttle/steering, status, camera switching,
   socket screenshot, and clean quit. The HUD and vehicle rendered correctly.

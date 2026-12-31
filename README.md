@@ -60,7 +60,8 @@ screenshot timing.
 - Wheel angular dynamics, tire slip, braking, reverse, and handbrake
 - Blender-authored low-poly buggy with reusable wheel and fixture glTF assets
 - Four Blender-authored rock variants with exact model-derived triangle collision
-- Periodic heightfield terrain with ramps and solid static props
+- Periodic 3×3 terrain and static-prop tiles with matching collision, seamless
+  ramps, and small-map fog coverage
 - Model-derived inertia/center of mass and center-of-mass-correct point velocities
 - First-person and chase cameras, speed/gear HUD, and minimap
 - In-engine GPU screenshot capture, including windowless `--headless` capture

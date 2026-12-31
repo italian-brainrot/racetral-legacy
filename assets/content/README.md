@@ -55,10 +55,14 @@ documented in `../blender/README.md`, including the `racetral_collision` and
 
 `maps/red_dunes.json` describes the periodic terrain, spawn, lighting, ramps,
 and static rocks. The terrain wraps at `size`; all dune waves use integer
-frequencies so opposite edges match. The vehicle spawn offset is added to the
-map spawn when placing the first car. The selected vehicle and map are applied
-when **Start free roam** is pressed on the review screen; browsing the menu does
-not alter gameplay.
+frequencies so opposite edges match. The runtime draws and collides a canonical
+tile plus its eight immediate neighbours, including copies of every rock, so
+there is no visible or physical cliff at an edge. Ramps are evaluated in the
+same periodic images, including ramps crossing a seam. For small maps, fog is
+shortened enough to keep the finite 3×3 render set covering the visible range.
+The vehicle spawn offset is added to the map spawn when placing the first car.
+The selected vehicle and map are applied when **Start free roam** is pressed on
+the review screen; browsing the menu does not alter gameplay.
 
 A map can optionally set `preview` to a PNG relative to `assets/`. If omitted,
 the menu generates a shaded-relief thumbnail from `height_at`, including the
@@ -76,7 +80,9 @@ Each rock is a Blender-exported GLB instance rather than a procedural mesh:
 ```
 
 `position` is `[x, z]` in metres and is placed on the analytic terrain height.
-`model` is relative to `assets/`; `rotation` is XYZ Euler radians in game
+Positions are wrapped into the canonical tile, and each rock is instanced in
+all periodic tiles with matching triangle-mesh collision. `model` is relative
+to `assets/`; `rotation` is XYZ Euler radians in game
 coordinates, and `scale` defaults to `[1, 1, 1]`. Author static models with
 their base at Blender Z=0. The runtime generates exact triangle-mesh collision
 from the imported GLB primitives, including concavities and instance transforms;

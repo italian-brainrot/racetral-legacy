@@ -50,8 +50,22 @@ const CHASE_HEADING_RESPONSE: f32 = 5.0;
 // Do not let an inverted chassis drag the chase heading through a flip. The
 // last stable heading is retained until the vehicle is right side up again.
 const MIN_CHASE_HEADING_UP: f32 = 0.15;
+const FOG_START: f32 = 42.0;
+const FOG_END: f32 = 185.0;
+// Chase camera travel plus a safety margin for the cockpit offset and follow
+// lag. A 3×3 tile set covers one map width beyond the canonical tile edge.
+const FOG_CAMERA_MARGIN: f32 = 16.0;
+
+/// Keep the visible range inside the 3×3 periodic render set for small maps.
+/// On the supplied 320 m map this retains the original long desert view.
+fn fog_range(map_size: f32) -> (f32, f32) {
+    let end = FOG_END.min((map_size - FOG_CAMERA_MARGIN).max(1.0));
+    let start = FOG_START.min(end * 0.5);
+    (start, end)
+}
 
 pub fn spawn_camera(commands: &mut Commands, content: &Content, target: RenderTarget) {
+    let (fog_start, fog_end) = fog_range(content.map.size);
     commands.spawn((
         Camera3d::default(),
         target,
@@ -62,8 +76,8 @@ pub fn spawn_camera(commands: &mut Commands, content: &Content, target: RenderTa
         DistanceFog {
             color: hex_color(&content.map.fog_color),
             falloff: FogFalloff::Linear {
-                start: 42.0,
-                end: 185.0,
+                start: fog_start,
+                end: fog_end,
             },
             ..default()
         },
@@ -286,6 +300,18 @@ mod tests {
         assert!((follow.target.x - car.x).abs() < 5.0);
         assert!(follow.position.x < -40.0);
         assert!(follow.target.x < -40.0);
+    }
+
+    #[test]
+    fn fog_range_preserves_the_supplied_map_and_covers_small_maps() {
+        assert_eq!(fog_range(320.0), (42.0, 185.0));
+        for size in [32.0, 64.0, 100.0, 320.0] {
+            let (start, end) = fog_range(size);
+            assert!(start < end);
+            // Even with the camera margin outside the canonical tile, the
+            // fully fogged range ends before the outer 3×3 tile boundary.
+            assert!(size * 0.5 + FOG_CAMERA_MARGIN + end <= size * 1.5 + 0.001);
+        }
     }
 
     #[test]

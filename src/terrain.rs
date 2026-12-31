@@ -48,9 +48,26 @@ pub fn normal_at(map: &MapDefinition, x: f32, z: f32) -> Vec3 {
     Vec3::new(-dx, 2.0 * epsilon, -dz).normalize()
 }
 
-fn ramp_height(_map: &MapDefinition, ramp: &RampDefinition, x: f32, z: f32) -> f32 {
-    let dx = x - ramp.position[0];
-    let dz = z - ramp.position[1];
+fn ramp_height(map: &MapDefinition, ramp: &RampDefinition, x: f32, z: f32) -> f32 {
+    // Evaluate the ramp in the neighbouring periodic images as well as the
+    // canonical tile. A ramp centred on an edge therefore continues onto the
+    // opposite edge instead of disappearing at the seam. Normal maps only
+    // have one contributing image; the extra checks are cheap compared with
+    // terrain normal generation.
+    let center_x = map.wrap_x(ramp.position[0]);
+    let center_z = map.wrap_z(ramp.position[1]);
+    let mut height = 0.0;
+    for tile_x in -1..=1 {
+        for tile_z in -1..=1 {
+            let dx = x + tile_x as f32 * map.size - center_x;
+            let dz = z + tile_z as f32 * map.size - center_z;
+            height += ramp_height_at(ramp, dx, dz);
+        }
+    }
+    height
+}
+
+fn ramp_height_at(ramp: &RampDefinition, dx: f32, dz: f32) -> f32 {
     let (sin, cos) = ramp.rotation.sin_cos();
     // Rotate into the ramp's local frame. The ramp rises towards local -Z,
     // matching the vehicle's forward direction.
@@ -73,6 +90,13 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
     }
     let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+fn terrain_grain(map: &MapDefinition, x: f32, z: f32) -> f32 {
+    // Integer wave frequencies make the colour at +size/2 match the colour
+    // at -size/2, just like the repeating UVs and analytic terrain height.
+    let phase = (x / map.size * 97.0 + z / map.size * 83.0) * TAU;
+    0.94 + 0.06 * (phase.sin() * 0.5 + 0.5)
 }
 
 pub struct TerrainGeometry {
@@ -102,7 +126,7 @@ pub fn build_terrain(map: &MapDefinition) -> TerrainGeometry {
             // Repeating UVs let a small procedural texture provide close-up
             // detail without making the collision mesh more dense.
             uvs.push([x / map.size * 64.0, z / map.size * 64.0]);
-            let grain = 0.94 + 0.06 * ((x * 1.73 + z * 2.17).sin() * 0.5 + 0.5);
+            let grain = terrain_grain(map, x, z);
             let height_tint = (y * 0.018).clamp(-0.08, 0.08);
             colors.push([
                 (0.98 * grain + height_tint).min(1.0),
@@ -192,5 +216,69 @@ mod tests {
         let map = test_map();
         assert_eq!(height_at(&map, 0.0, 0.0), 0.0);
         assert_eq!(height_at(&map, 1.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn vertex_grain_is_periodic() {
+        let map = test_map();
+        for coordinate in [-49.9, -20.0, 0.0, 49.9] {
+            assert!(
+                (terrain_grain(&map, -50.0, coordinate) - terrain_grain(&map, 50.0, coordinate))
+                    .abs()
+                    < 0.0001
+            );
+            assert!(
+                (terrain_grain(&map, coordinate, -50.0) - terrain_grain(&map, coordinate, 50.0))
+                    .abs()
+                    < 0.0001
+            );
+        }
+    }
+
+    #[test]
+    fn edge_normals_match_with_ramps_at_the_corner() {
+        let mut map = test_map();
+        map.ramps.push(crate::content::RampDefinition {
+            position: [50.0, 50.0],
+            size: [4.0, 4.0],
+            height: 2.0,
+            rotation: 0.4,
+        });
+
+        for coordinate in [-49.9, -20.0, 0.0, 49.9] {
+            let x_negative = normal_at(&map, -50.0, coordinate);
+            let x_positive = normal_at(&map, 50.0, coordinate);
+            assert!(
+                (x_negative - x_positive).length() < 0.002,
+                "X-edge normals differ at {coordinate}: {x_negative} vs {x_positive}"
+            );
+            let z_negative = normal_at(&map, coordinate, -50.0);
+            let z_positive = normal_at(&map, coordinate, 50.0);
+            assert!(
+                (z_negative - z_positive).length() < 0.002,
+                "Z-edge normals differ at {coordinate}: {z_negative} vs {z_positive}"
+            );
+        }
+    }
+
+    #[test]
+    fn ramps_continue_across_the_wrap_seam() {
+        let mut map = test_map();
+        map.terrain.dune_height = 0.0;
+        map.terrain.roughness = 0.0;
+        map.ramps.push(crate::content::RampDefinition {
+            position: [0.0, 50.0],
+            size: [4.0, 4.0],
+            height: 2.0,
+            rotation: 0.0,
+        });
+
+        // These are adjacent samples on either side of the +Z/-Z seam. The
+        // ramp centred at z=50 must contribute to both canonical samples.
+        let ramp = &map.ramps[0];
+        let before = height_at(&map, 0.0, 49.9);
+        let after = height_at(&map, 0.0, -49.9);
+        assert!((before - ramp_height_at(ramp, 0.0, -0.1)).abs() < 0.0001);
+        assert!((after - ramp_height_at(ramp, 0.0, 0.1)).abs() < 0.0001);
     }
 }
