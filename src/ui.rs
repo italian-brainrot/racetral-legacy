@@ -40,7 +40,15 @@ pub fn spawn_hud(commands: &mut Commands, images: &mut Assets<Image>, content: &
         },))
         .with_children(|parent| {
             parent.spawn(text("RACETRAL", 25.0, ink));
-            parent.spawn(text("RED DUNES  /  FREE ROAM", 12.0, muted));
+            parent.spawn(text(
+                &format!(
+                    "{}  /  {}",
+                    content.vehicle.name.to_uppercase(),
+                    content.map.name.to_uppercase()
+                ),
+                12.0,
+                muted,
+            ));
         });
 
     commands
@@ -251,7 +259,9 @@ mod tests {
 
     #[test]
     fn minimap_has_pixels() {
-        let content = Content::load().unwrap();
+        let content = crate::content::ContentCatalog::load()
+            .unwrap()
+            .default_content();
         let image = minimap_texture(&content.map);
         assert!(image.data.is_some());
     }

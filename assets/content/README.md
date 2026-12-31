@@ -1,9 +1,19 @@
 # Content mods
 
-The base game content is loaded from ordinary JSON files at startup. Edit
-`manifest.json` to select a vehicle and map, then edit the JSON files in
-`vehicles/` and `maps/` and restart the game to try changes without touching
-Rust.
+The base game content is loaded from ordinary JSON files at startup.
+`manifest.json` lists every vehicle and map available in the Free roam menu:
+
+```json
+{
+  "vehicles": ["vehicles/dune_rattler.json"],
+  "maps": ["maps/red_dunes.json"]
+}
+```
+
+Add another JSON file to the appropriate array to make it selectable with the
+menu's Prev/Next controls. Edit the JSON files in `vehicles/` and `maps/` and
+restart the game to try changes without touching Rust. The older single
+`vehicle`/`map` manifest fields are still accepted for existing mods.
 
 ## Vehicles
 
@@ -43,7 +53,8 @@ documented in `../blender/README.md`, including the `racetral_collision` and
 `maps/red_dunes.json` describes the periodic terrain, spawn, lighting, ramps,
 and static rocks. The terrain wraps at `size`; all dune waves use integer
 frequencies so opposite edges match. The vehicle spawn offset is added to the
-map spawn when placing the first car.
+map spawn when placing the first car. The selected vehicle and map are applied
+when **Start free roam** is pressed; browsing the menu does not alter gameplay.
 
 Each rock is a Blender-exported GLB instance rather than a procedural mesh:
 

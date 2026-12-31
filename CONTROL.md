@@ -6,6 +6,9 @@ The socket commands do not require focus **after launch**, but an ordinary
 `cargo run` still creates a window. Use `--headless` for test runs that must not
 create one at all.
 
+Normal launches open the main menu. Use `--skip-menu` (or `--free-roam`) when a
+test wants to go straight to free roam with the first catalog vehicle and map.
+
 ## Fully windowless test runs
 
 ```sh
@@ -15,18 +18,18 @@ env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- \
 ```
 
 Headless mode disables Bevy's winit event loop and primary window, renders the
-same scene and HUD into a 1280×720 off-screen GPU image, and uses the same
+same menu, scene, and HUD into a 1280×720 off-screen GPU image, and uses the same
 physics and socket commands as interactive mode. It is not a physics-only mode:
 the `screenshot` command and `--screenshot-path` still perform GPU readback.
 
 ### Fast-forward gameplay tests
 
 Add `--fast-forward` to run gameplay without waiting for real time. The flag
-implies `--headless`, so this is a complete windowless test launch:
+implies `--headless`, so a complete windowless test launch is:
 
 ```sh
 env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- \
-  --fast-forward --control-socket /tmp/racetral.sock
+  --fast-forward --skip-menu --control-socket /tmp/racetral.sock
 ```
 
 Fast-forward executes eight ordinary 120 Hz fixed steps per rendered frame and
@@ -40,13 +43,20 @@ simulation and GPU work rather than a real-time target.
 one such frame advances 8/120 = 1/15 simulated seconds (apart from Bevy's
 zero-delta initialization frame), so reduce the delay when a capture should
 happen after a particular amount of simulated driving. Socket screenshots and
-`quit` work the same as in normal headless mode.
+`quit` work the same way in normal headless mode.
 
-For a single automatic capture with no window and no control client:
+For a single automatic menu capture with no window and no control client:
 
 ```sh
 env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- \
-  --headless --chase --screenshot-delay 120 \
+  --headless --screenshot-delay 120 --screenshot-path /tmp/racetral-menu.png
+```
+
+For a gameplay capture, bypass the menu explicitly:
+
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- \
+  --headless --skip-menu --chase --screenshot-delay 120 \
   --screenshot-path /tmp/racetral.png
 ```
 
@@ -71,6 +81,13 @@ Send one newline-terminated command per connection, or reuse a connection for
 multiple commands. `tools/control.py` is a small standard-library client:
 
 ```sh
+# Navigate the same menu requests used by the buttons.
+python3 tools/control.py /tmp/racetral.sock menu free-roam
+python3 tools/control.py /tmp/racetral.sock menu car dune_rattler
+python3 tools/control.py /tmp/racetral.sock menu track red_dunes
+python3 tools/control.py /tmp/racetral.sock menu start
+
+# Gameplay commands are available after the world has started.
 python3 tools/control.py /tmp/racetral.sock status
 python3 tools/control.py /tmp/racetral.sock throttle 1
 sleep 2
@@ -90,16 +107,30 @@ python3 tools/control.py /tmp/racetral.sock screenshot /tmp/racetral.png
 python3 tools/control.py /tmp/racetral.sock quit
 ```
 
-A status response includes speed and world position, for example:
+A gameplay status response includes speed, world position, and the active
+selection, for example:
 
 ```text
-ok speed=6.51 x=2.42 y=1.08 z=-16.10 gear=D
+ok speed=6.51 x=2.42 y=1.08 z=-16.10 gear=D screen=playing vehicle=dune_rattler track=red_dunes
+```
+
+While still in a menu, `status` returns the screen and current selection instead:
+
+```text
+ok screen=free_roam vehicle=dune_rattler track=red_dunes
 ```
 
 ## Commands
 
 | Command | Effect |
 | --- | --- |
+| `menu free-roam` | Open the vehicle/track setup screen |
+| `menu back` | Return to the main menu |
+| `menu car ID` / `menu vehicle ID` | Select a vehicle by its JSON `id` |
+| `menu track ID` / `menu map ID` | Select a track by its JSON `id` |
+| `menu prev-car` / `menu next-car` | Cycle vehicles |
+| `menu prev-track` / `menu next-track` | Cycle tracks |
+| `menu start` | Start free roam with the current selection |
 | `throttle -1..1` | Continuous forward/reverse throttle axis |
 | `steer -1..1` | Continuous steering axis; positive is left |
 | `brake 0..1` | Continuous brake axis without engaging reverse |
@@ -109,13 +140,14 @@ ok speed=6.51 x=2.42 y=1.08 z=-16.10 gear=D
 | `invert` | Place the vehicle upside down for collision/recovery testing |
 | `teleport X Z [YAW]` | Place the vehicle on the terrain at `[X, Z]`, facing `YAW` radians (default `0`) |
 | `screenshot [path]` | Capture the current render target asynchronously |
-| `status` | Return speed, position, and gear |
+| `status` | Return speed, position, gear, screen, vehicle, and track when available |
 | `quit` | Exit the game |
-| `key NAME down|up|tap` | Send a raw supported key (`w`, `a`, `s`, `d`, `c`, `r`, `space`, `f2`, `f12`, arrows, `escape`) |
+| `key NAME down|up|tap` | Send a raw supported gameplay key (`w`, `a`, `s`, `d`, `c`, `r`, `space`, `f2`, `f12`, arrows, `escape`) |
 
 Continuous axes remain active until changed. Use `throttle 0` and `steer 0` to
 release them. Keyboard and scripted input are merged inside the game, so a
-scripted release does not cancel a physical key held by the player.
+scripted release does not cancel a physical key held by the player. Menu requests
+use the same selection state as pointer input; they do not require window focus.
 
 ## Screenshots without window capture
 
@@ -123,11 +155,12 @@ The in-game **F2** or **F12** key saves a numbered PNG in `screenshots/`.
 The same GPU readback path is available without any input:
 
 ```sh
-# Capture after the initial frames settle and exit.
-cargo run -- --screenshot-path /tmp/racetral.png
+# Capture the main menu after the initial frames settle and exit.
+cargo run -- --screenshot-path /tmp/racetral-menu.png
 
-# Capture a chase view after a longer driving/test sequence.
-cargo run -- --chase --screenshot-delay 600 --screenshot-path /tmp/racetral.png
+# Capture a chase view after bypassing the menu.
+cargo run -- --skip-menu --chase --screenshot-delay 600 \
+  --screenshot-path /tmp/racetral.png
 ```
 
 `--screenshot-delay` is measured in rendered frames and defaults to 120.

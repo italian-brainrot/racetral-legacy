@@ -1,5 +1,21 @@
 # Racetral working memory
 
+## Menu and content catalog
+
+- Normal launches open a main menu with one **Free roam** button. Its setup
+  screen selects a vehicle and track with Prev/Next controls and starts through
+  the same `MenuRequest` path used by the local control socket.
+- `ContentCatalog` loads all JSON entries listed in `assets/content/manifest.json`
+  (`vehicles` and `maps` arrays); legacy singular `vehicle`/`map` fields remain
+  accepted. `Content` is the active gameplay selection and changes only when
+  free roam starts. Menu browsing does not spawn or mutate the world.
+- `--skip-menu` (alias `--free-roam`) bypasses the menu for existing automation.
+  Headless menu and gameplay screenshots both use the same off-screen render
+  target.
+- Socket menu commands include `menu free-roam`, `menu back`, `menu car ID`,
+  `menu track ID`, `menu prev-car`, `menu next-car`, `menu prev-track`,
+  `menu next-track`, and `menu start`. `status` reports screen and selection.
+
 ## Milestone 1
 
 - Bevy 0.20 + Avian 0.8, custom 120 Hz raycast vehicle physics.
@@ -63,12 +79,14 @@
 - F2/F12 saves interactive screenshots.
 - `cargo run -- --control-socket /tmp/racetral.sock` enables local programmatic
   control. See `CONTROL.md` and `tools/control.py`; socket commands need no focus,
-  but ordinary launch still opens a window.
-- For tests that must never open a window, use
-  `env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --headless --control-socket /tmp/racetral.sock`.
-  Headless disables winit and the primary window, renders to an off-screen GPU
-  image, and supports the same driving, camera, status, screenshot, and quit
-  commands. `teleport X Z [YAW]` places the car on the terrain for repeatable
+  but ordinary launch still opens a window. Use `--skip-menu` for direct gameplay
+  automation or the `menu ...` commands to navigate the new menu.
+- For gameplay tests that must never open a window, use
+  `env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --headless --skip-menu --control-socket /tmp/racetral.sock`.
+  Omit `--skip-menu` to test the menu itself and use the `menu ...` socket
+  commands. Headless disables winit and the primary window, renders to an
+  off-screen GPU image, and supports the same driving, camera, status,
+  screenshot, and quit commands. `teleport X Z [YAW]` places the car on the terrain for repeatable
   prop collision and screenshot tests.
 - `--fast-forward` implies headless mode and removes the schedule runner's
   real-time sleep. It uses Bevy `TimeUpdateStrategy::FixedTimesteps(8)`: each
@@ -81,8 +99,10 @@
 
 ## Validation
 
-- `cargo test` (31 tests), including base vehicle/rock JSON and referenced asset
-  checks, exact static triangle-mesh collision selection, welded soft-body
+- `cargo test` (37 tests), including menu button activation, menu/catalog
+  selection and legacy manifest checks, base vehicle/rock JSON and referenced
+  asset checks, exact static
+  triangle-mesh collision selection, welded soft-body
   construction, impact response, bounded/static settling,
   suspension contact, slope-damper, landing, tire-basis, forward/reverse
   rolling resistance, quadratic drag, and chase-camera centering, roll,
@@ -106,6 +126,9 @@
   socket screenshot, and clean quit. The HUD and vehicle rendered correctly.
 - Fast-forward socket validation drove about 122 m in two wall-clock seconds,
   versus about 7.4 m in the equivalent normal-headless run, and exited cleanly.
+  The menu flow was also captured and exercised windowlessly: main menu,
+  free-roam setup, selected-world start, gameplay HUD, and clean quit. Direct
+  `--skip-menu --fast-forward` driving was rechecked after the menu refactor.
   Automatic fast-forward PNG capture also succeeded. The new Bevy scheduling
   test verifies exact fixed-step batches and unchanged 120 Hz timestep.
 - Xvfb windowed presentation was not a reliable fallback in this environment

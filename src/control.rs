@@ -19,8 +19,9 @@ use bevy::prelude::*;
 
 use crate::{
     camera::CameraMode,
-    content::Content,
+    content::{Content, ContentCatalog},
     input::GameInput,
+    menu::{self, FreeRoamSelection, MenuAction, MenuRequest, MenuState},
     screenshot::{ScreenshotTarget, request_screenshot},
     terrain::height_at,
     vehicle::Vehicle,
@@ -78,6 +79,7 @@ enum ControlCommand {
     Recover,
     Invert,
     Teleport { x: f32, z: f32, yaw: f32 },
+    Menu(MenuRequest),
     Screenshot(PathBuf),
     Status,
     Quit,
@@ -230,6 +232,7 @@ fn parse_command(line: &str) -> Result<ControlCommand, String> {
             }
             Ok(ControlCommand::Teleport { x, z, yaw })
         }
+        "menu" => parse_menu_command(parts),
         "screenshot" => {
             let path = parts
                 .next()
@@ -250,6 +253,43 @@ fn parse_command(line: &str) -> Result<ControlCommand, String> {
         }
         _ => Err(format!("unknown command: {command}")),
     }
+}
+
+fn parse_menu_command(mut parts: std::str::SplitWhitespace<'_>) -> Result<ControlCommand, String> {
+    let action = parts
+        .next()
+        .ok_or_else(|| "menu requires an action, car ID, or track ID".to_string())?
+        .to_ascii_lowercase();
+    let request = match action.as_str() {
+        "free-roam" | "free_roam" | "free" => MenuRequest::Action(MenuAction::FreeRoam),
+        "back" | "main" => MenuRequest::Action(MenuAction::Back),
+        "start" | "drive" | "go" => MenuRequest::Action(MenuAction::Start),
+        "car" | "vehicle" => MenuRequest::SelectVehicle(
+            parts
+                .next()
+                .ok_or_else(|| "menu car requires a vehicle ID".to_string())?
+                .to_owned(),
+        ),
+        "track" | "map" => MenuRequest::SelectTrack(
+            parts
+                .next()
+                .ok_or_else(|| "menu track requires a track ID".to_string())?
+                .to_owned(),
+        ),
+        "prev-car" | "previous-car" | "prev-vehicle" | "previous-vehicle" => {
+            MenuRequest::Action(MenuAction::PreviousVehicle)
+        }
+        "next-car" | "next-vehicle" => MenuRequest::Action(MenuAction::NextVehicle),
+        "prev-track" | "previous-track" | "prev-map" | "previous-map" => {
+            MenuRequest::Action(MenuAction::PreviousTrack)
+        }
+        "next-track" | "next-map" => MenuRequest::Action(MenuAction::NextTrack),
+        _ => return Err(format!("unknown menu action: {action}")),
+    };
+    if parts.next().is_some() {
+        return Err("menu command has unexpected extra arguments".into());
+    }
+    Ok(ControlCommand::Menu(request))
 }
 
 fn parse_finite(value: Option<&str>, name: &str) -> Result<f32, String> {
@@ -321,6 +361,9 @@ pub fn apply_commands(
     mut input: ResMut<GameInput>,
     mut camera: ResMut<CameraMode>,
     content: Res<Content>,
+    catalog: Res<ContentCatalog>,
+    mut menu: ResMut<MenuState>,
+    mut selection: ResMut<FreeRoamSelection>,
     screenshot_target: Res<ScreenshotTarget>,
     mut vehicles: Query<(
         &mut Vehicle,
@@ -408,6 +451,15 @@ pub fn apply_commands(
                     angular.0 = Vec3::ZERO;
                 }
             }
+            ControlCommand::Menu(request) => {
+                menu::apply_menu_request(
+                    request,
+                    &mut commands,
+                    &mut menu,
+                    &mut selection,
+                    &catalog,
+                );
+            }
             ControlCommand::Screenshot(path) => {
                 request_screenshot(&mut commands, path, &screenshot_target);
             }
@@ -415,15 +467,23 @@ pub fn apply_commands(
                 if let Some(response) = response {
                     let status = if let Some((vehicle, position, ..)) = vehicles.iter_mut().next() {
                         format!(
-                            "ok speed={:.2} x={:.2} y={:.2} z={:.2} gear={}",
+                            "ok speed={:.2} x={:.2} y={:.2} z={:.2} gear={} screen={} vehicle={} track={}",
                             vehicle.speed,
                             position.0.x,
                             position.0.y,
                             position.0.z,
-                            if vehicle.reverse { "R" } else { "D" }
+                            if vehicle.reverse { "R" } else { "D" },
+                            menu.screen.as_str(),
+                            selection.vehicle_id,
+                            selection.track_id
                         )
                     } else {
-                        "error vehicle is not ready".into()
+                        format!(
+                            "ok screen={} vehicle={} track={}",
+                            menu.screen.as_str(),
+                            selection.vehicle_id,
+                            selection.track_id
+                        )
                     };
                     let _ = response.send(status);
                 }
@@ -461,5 +521,21 @@ mod tests {
                 if (x + 24.0).abs() < 0.001 && (z + 10.0).abs() < 0.001 && (yaw - 0.5).abs() < 0.001
         ));
         assert!(parse_command("teleport 0 nope").is_err());
+        assert!(matches!(
+            parse_command("menu free-roam"),
+            Ok(ControlCommand::Menu(MenuRequest::Action(
+                MenuAction::FreeRoam
+            )))
+        ));
+        assert!(matches!(
+            parse_command("menu car dune_rattler"),
+            Ok(ControlCommand::Menu(MenuRequest::SelectVehicle(id))) if id == "dune_rattler"
+        ));
+        assert!(matches!(
+            parse_command("menu track red_dunes"),
+            Ok(ControlCommand::Menu(MenuRequest::SelectTrack(id))) if id == "red_dunes"
+        ));
+        assert!(parse_command("menu car").is_err());
+        assert!(parse_command("menu start now").is_err());
     }
 }

@@ -6,16 +6,27 @@ use std::{
 use bevy::prelude::*;
 use serde::Deserialize;
 
-/// The base game content is loaded from ordinary JSON files at startup.
-/// Keeping these as data makes the first vehicle and map editable without a
-/// Rust rebuild and gives later mesh/asset loaders a stable boundary.
+/// The currently selected vehicle and map used by the gameplay systems.
+/// Base content is loaded from ordinary JSON files at startup, keeping vehicles
+/// and maps editable without a Rust rebuild.
+/// The menu changes this resource only when free roam is started, so browsing
+/// content never mutates a running vehicle or terrain.
 #[derive(Resource, Clone, Debug)]
 pub struct Content {
     pub vehicle: VehicleDefinition,
     pub map: MapDefinition,
 }
 
-impl Content {
+/// All content available in the free-roam menu. Keeping the catalog separate
+/// from the active selection lets the same JSON files drive both the menu and
+/// gameplay without reloading or rebuilding content while browsing.
+#[derive(Resource, Clone, Debug)]
+pub struct ContentCatalog {
+    pub vehicles: Vec<VehicleDefinition>,
+    pub maps: Vec<MapDefinition>,
+}
+
+impl ContentCatalog {
     pub fn load() -> Result<Self, String> {
         let relative = PathBuf::from("assets/content");
         let root = if relative.is_dir() {
@@ -28,15 +39,83 @@ impl Content {
 
     pub fn load_from(root: &Path) -> Result<Self, String> {
         let manifest: ContentManifest = read_json(&root.join("manifest.json"))?;
-        let vehicle_path = root.join(&manifest.vehicle);
-        let map_path = root.join(&manifest.map);
-        let vehicle: VehicleDefinition = read_json(&vehicle_path)?;
-        let map: MapDefinition = read_json(&map_path)?;
-        vehicle.validate()?;
-        validate_vehicle_assets(root, &vehicle)?;
-        map.validate()?;
-        validate_map_assets(root, &map)?;
-        Ok(Self { vehicle, map })
+        let vehicle_paths = manifest.vehicle_paths()?;
+        let map_paths = manifest.map_paths()?;
+        if vehicle_paths.is_empty() {
+            return Err("content manifest must list at least one vehicle".into());
+        }
+        if map_paths.is_empty() {
+            return Err("content manifest must list at least one map".into());
+        }
+
+        let mut vehicles = Vec::with_capacity(vehicle_paths.len());
+        for path in vehicle_paths {
+            let vehicle: VehicleDefinition = read_json(&root.join(path))?;
+            vehicle.validate()?;
+            validate_vehicle_assets(root, &vehicle)?;
+            if vehicles
+                .iter()
+                .any(|existing: &VehicleDefinition| existing.id == vehicle.id)
+            {
+                return Err(format!("duplicate vehicle id: {}", vehicle.id));
+            }
+            vehicles.push(vehicle);
+        }
+
+        let mut maps = Vec::with_capacity(map_paths.len());
+        for path in map_paths {
+            let map: MapDefinition = read_json(&root.join(path))?;
+            map.validate()?;
+            validate_map_assets(root, &map)?;
+            if maps
+                .iter()
+                .any(|existing: &MapDefinition| existing.id == map.id)
+            {
+                return Err(format!("duplicate map id: {}", map.id));
+            }
+            maps.push(map);
+        }
+
+        Ok(Self { vehicles, maps })
+    }
+
+    pub fn default_content(&self) -> Content {
+        Content {
+            vehicle: self
+                .vehicles
+                .first()
+                .expect("validated catalogs always contain a vehicle")
+                .clone(),
+            map: self
+                .maps
+                .first()
+                .expect("validated catalogs always contain a map")
+                .clone(),
+        }
+    }
+
+    pub fn content(&self, vehicle_id: &str, map_id: &str) -> Result<Content, String> {
+        let vehicle = self
+            .vehicles
+            .iter()
+            .find(|vehicle| vehicle.id == vehicle_id)
+            .ok_or_else(|| format!("unknown vehicle: {vehicle_id}"))?
+            .clone();
+        let map = self
+            .maps
+            .iter()
+            .find(|map| map.id == map_id)
+            .ok_or_else(|| format!("unknown map: {map_id}"))?
+            .clone();
+        Ok(Content { vehicle, map })
+    }
+
+    pub fn vehicle(&self, id: &str) -> Option<&VehicleDefinition> {
+        self.vehicles.iter().find(|vehicle| vehicle.id == id)
+    }
+
+    pub fn map(&self, id: &str) -> Option<&MapDefinition> {
+        self.maps.iter().find(|map| map.id == id)
     }
 }
 
@@ -95,8 +174,41 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
 
 #[derive(Deserialize)]
 struct ContentManifest {
-    vehicle: PathBuf,
-    map: PathBuf,
+    /// Legacy single-content manifest fields remain accepted so existing mods
+    /// do not need to be migrated when the menu is added.
+    vehicle: Option<PathBuf>,
+    map: Option<PathBuf>,
+    #[serde(default)]
+    vehicles: Option<Vec<PathBuf>>,
+    #[serde(default)]
+    maps: Option<Vec<PathBuf>>,
+}
+
+impl ContentManifest {
+    fn vehicle_paths(&self) -> Result<Vec<PathBuf>, String> {
+        Self::paths(&self.vehicles, &self.vehicle, "vehicle")
+    }
+
+    fn map_paths(&self) -> Result<Vec<PathBuf>, String> {
+        Self::paths(&self.maps, &self.map, "map")
+    }
+
+    fn paths(
+        multiple: &Option<Vec<PathBuf>>,
+        single: &Option<PathBuf>,
+        kind: &str,
+    ) -> Result<Vec<PathBuf>, String> {
+        match (multiple, single) {
+            (Some(_), Some(_)) => Err(format!(
+                "content manifest cannot combine {kind}s and {kind} fields"
+            )),
+            (Some(paths), None) => Ok(paths.clone()),
+            (None, Some(path)) => Ok(vec![path.clone()]),
+            (None, None) => Err(format!(
+                "content manifest is missing the {kind} or {kind}s field"
+            )),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -383,9 +495,44 @@ mod tests {
     }
 
     #[test]
+    fn manifest_accepts_legacy_single_content_and_catalog_lists() {
+        let legacy: ContentManifest =
+            serde_json::from_str(r#"{"vehicle":"vehicles/old.json","map":"maps/old.json"}"#)
+                .unwrap();
+        assert_eq!(
+            legacy.vehicle_paths().unwrap(),
+            vec![PathBuf::from("vehicles/old.json")]
+        );
+        assert_eq!(
+            legacy.map_paths().unwrap(),
+            vec![PathBuf::from("maps/old.json")]
+        );
+
+        let catalog: ContentManifest = serde_json::from_str(
+            r#"{"vehicles":["vehicles/a.json","vehicles/b.json"],"maps":["maps/a.json"]}"#,
+        )
+        .unwrap();
+        assert_eq!(catalog.vehicle_paths().unwrap().len(), 2);
+        assert_eq!(catalog.map_paths().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn catalog_selects_content_by_id() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/content");
+        let catalog = ContentCatalog::load_from(&root).unwrap();
+        let selected = catalog.content("dune_rattler", "red_dunes").unwrap();
+        assert_eq!(selected.vehicle.id, "dune_rattler");
+        assert_eq!(selected.map.id, "red_dunes");
+        assert!(catalog.content("missing", "red_dunes").is_err());
+        assert!(catalog.content("dune_rattler", "missing").is_err());
+    }
+
+    #[test]
     fn blender_vehicle_content_and_assets_are_valid() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/content");
-        let content = Content::load_from(&root).expect("base content should load");
+        let content = ContentCatalog::load_from(&root)
+            .expect("base content should load")
+            .default_content();
         assert!(content.vehicle.model.ends_with("dune_rattler.glb"));
         assert!(content.vehicle.wheel_model.ends_with("offroad_wheel.glb"));
         assert_eq!(content.vehicle.fixtures.len(), 5);

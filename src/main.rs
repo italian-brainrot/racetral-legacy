@@ -4,6 +4,7 @@ mod control;
 mod fast_forward;
 mod graphics;
 mod input;
+mod menu;
 mod model;
 mod screenshot;
 mod softbody;
@@ -25,11 +26,12 @@ use bevy::{
 };
 
 use camera::{CameraMode, spawn_camera, update_camera};
-use content::Content;
+use content::{Content, ContentCatalog};
 use control::{ControlSettings, apply_commands, setup_control};
 use fast_forward::{FastForwardSettings, STEPS_PER_FRAME};
 use graphics::{desert_texture, hex_color};
 use input::GameInput;
+use menu::{FreeRoamSelection, MenuCamera, MenuRoot, MenuScreen, MenuState};
 use model::{scene_handle, static_mesh_collision};
 use screenshot::{
     ScreenshotSettings, ScreenshotTarget, create_headless_target, screenshot_controls,
@@ -55,8 +57,13 @@ fn asset_root() -> String {
         .into_owned()
 }
 
+#[derive(Resource)]
+struct WorldActive(bool);
+
 fn main() {
-    let content = Content::load().unwrap_or_else(|error| panic!("{error}"));
+    let catalog = ContentCatalog::load().unwrap_or_else(|error| panic!("{error}"));
+    let content = catalog.default_content();
+    let selection = FreeRoamSelection::new(&catalog);
     let mut screenshot_settings =
         ScreenshotSettings::from_args().unwrap_or_else(|error| panic!("{error}"));
     let fast_forward = FastForwardSettings::from_args();
@@ -65,6 +72,7 @@ fn main() {
         // runner without winit is what removes the real-time frame pacing.
         screenshot_settings.headless = true;
     }
+    let skip_menu = screenshot_settings.skip_menu;
     let control_settings = ControlSettings::from_args().unwrap_or_else(|error| panic!("{error}"));
     let initial_camera = if screenshot_settings.start_chase {
         CameraMode::Chase
@@ -77,7 +85,11 @@ fn main() {
             None
         } else {
             Some(Window {
-                title: format!("Racetral — {}", content.map.name),
+                title: if skip_menu {
+                    format!("Racetral — {}", content.map.name)
+                } else {
+                    "Racetral".into()
+                },
                 resolution: (1280, 720).into(),
                 ..default()
             })
@@ -110,6 +122,14 @@ fn main() {
         default_plugins = default_plugins.disable::<WinitPlugin>();
     }
 
+    let menu_state = MenuState {
+        screen: if skip_menu {
+            MenuScreen::Playing
+        } else {
+            MenuScreen::Main
+        },
+        start_requested: false,
+    };
     let mut app = App::new();
     app.add_plugins((default_plugins, PhysicsPlugins::default()));
     if headless {
@@ -128,7 +148,8 @@ fn main() {
         }
         info!("Headless mode: rendering to an off-screen image");
     }
-    app.insert_resource(content.clone())
+    app.insert_resource(catalog)
+        .insert_resource(content.clone())
         .insert_resource(ClearColor(hex_color(&content.map.sky_color)))
         .insert_resource(GlobalAmbientLight {
             color: hex_color(&content.map.sun_color),
@@ -140,9 +161,13 @@ fn main() {
         .insert_resource(ScreenshotTarget::default())
         .insert_resource(control_settings)
         .insert_resource(GameInput::default())
+        .insert_resource(menu_state)
+        .insert_resource(selection)
+        .insert_resource(WorldActive(skip_menu))
         .insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
         .insert_resource(fast_forward.time_update_strategy())
         .insert_resource(SubstepCount(2))
+        .add_observer(menu::handle_menu_activation)
         .add_systems(Startup, (setup, setup_control).chain())
         .add_systems(
             FixedPostUpdate,
@@ -166,6 +191,8 @@ fn main() {
             (
                 input::begin_frame,
                 apply_commands,
+                menu::update_button_style,
+                start_free_roam,
                 initialize_vehicle_visuals,
                 apply_vehicle_paint,
                 update_camera,
@@ -186,6 +213,9 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     content: Res<Content>,
+    catalog: Res<ContentCatalog>,
+    selection: Res<FreeRoamSelection>,
+    menu: Res<MenuState>,
     screenshot_settings: Res<ScreenshotSettings>,
 ) {
     let render_target = if screenshot_settings.headless {
@@ -195,6 +225,84 @@ fn setup(
     } else {
         RenderTarget::default()
     };
+
+    if screenshot_settings.skip_menu {
+        // Automation and debugging can bypass the menu while retaining the
+        // exact same world-building path as the Start button.
+        spawn_world(
+            &mut commands,
+            &mut meshes,
+            &mut images,
+            &mut materials,
+            &asset_server,
+            &content,
+            render_target,
+        );
+    } else {
+        menu::spawn_menu(&mut commands, render_target, &menu, &selection, &catalog);
+    }
+}
+
+fn start_free_roam(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+    catalog: Res<ContentCatalog>,
+    selection: Res<FreeRoamSelection>,
+    mut content: ResMut<Content>,
+    mut menu: ResMut<MenuState>,
+    mut world_active: ResMut<WorldActive>,
+    mut clear_color: ResMut<ClearColor>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+    screenshot_target: Res<ScreenshotTarget>,
+) {
+    if !menu.start_requested || world_active.0 {
+        return;
+    }
+    menu.start_requested = false;
+    let selected = match catalog.content(&selection.vehicle_id, &selection.track_id) {
+        Ok(selected) => selected,
+        Err(error) => {
+            warn!("Could not start free roam: {error}");
+            return;
+        }
+    };
+
+    *content = selected;
+    info!(
+        "Starting free roam: {} on {}",
+        content.vehicle.name, content.map.name
+    );
+    clear_color.0 = hex_color(&content.map.sky_color);
+    ambient.color = hex_color(&content.map.sun_color);
+    ambient.brightness = 180.0;
+    menu.screen = MenuScreen::Playing;
+    world_active.0 = true;
+
+    commands.despawn_all::<With<MenuRoot>>();
+    commands.despawn_all::<With<MenuCamera>>();
+    spawn_world(
+        &mut commands,
+        &mut meshes,
+        &mut images,
+        &mut materials,
+        &asset_server,
+        &content,
+        screenshot_target.0.clone(),
+    );
+}
+
+fn spawn_world(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<StandardMaterial>,
+    asset_server: &AssetServer,
+    content: &Content,
+    render_target: RenderTarget,
+) {
     let map = &content.map;
     let geometry = build_terrain(map);
     let terrain_material = materials.add(StandardMaterial {
@@ -223,7 +331,7 @@ fn setup(
             rock.rotation[2],
         );
         commands.spawn((
-            WorldAssetRoot(scene_handle(&asset_server, &rock.model)),
+            WorldAssetRoot(scene_handle(asset_server, &rock.model)),
             RigidBody::Static,
             // Static props use the imported triangles, not a convex hull or
             // a hand-written primitive. Avian waits for the GLB scene and
@@ -254,14 +362,14 @@ fn setup(
     let spawn_z = map.spawn[1] + content.vehicle.spawn[1];
     let spawn = Vec3::new(spawn_x, height_at(map, spawn_x, spawn_z) + 1.25, spawn_z);
     spawn_vehicle(
-        &mut commands,
-        &asset_server,
-        &mut materials,
+        commands,
+        asset_server,
+        materials,
         content.vehicle.clone(),
         spawn,
     );
-    spawn_camera(&mut commands, &content, render_target);
-    spawn_hud(&mut commands, &mut images, &content);
+    spawn_camera(commands, content, render_target);
+    spawn_hud(commands, images, content);
 }
 
 fn wrap_vehicles(

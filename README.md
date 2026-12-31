@@ -10,7 +10,19 @@ one seamless desert map.
 cargo run
 ```
 
-Controls:
+The game opens on the main menu. Click **Free roam**, use **Prev / Next** to
+choose a vehicle and track, then click **Start free roam**. The menu is populated
+from every vehicle and map listed in `assets/content/manifest.json`; adding JSON
+content does not require a Rust rebuild.
+
+For automation or a quick return to the prototype, `--skip-menu` (or
+`--free-roam`) starts directly with the first catalog vehicle and map:
+
+```sh
+cargo run -- --skip-menu
+```
+
+Controls in free roam:
 
 - **W / S** — throttle; brake and reverse
 - **A / D** — steer
@@ -29,14 +41,17 @@ physics timestep, and executes fixed-step batches instead of making physics
 wait for wall-clock time:
 
 ```sh
-cargo run -- --fast-forward --control-socket /tmp/racetral.sock
+cargo run -- --fast-forward --skip-menu --control-socket /tmp/racetral.sock
 ```
 
 Normal launches and `--headless` without this flag retain real-time behavior.
-See `CONTROL.md` for socket-driven fast-forward tests and screenshot timing.
+See `CONTROL.md` for menu commands, socket-driven fast-forward tests, and
+screenshot timing.
 
 ## Current milestone
 
+- Main menu and free-roam vehicle/track selection
+- Data-driven content catalog with legacy single-content manifest support
 - Fixed-step rigid-body chassis with four raycast suspension struts
 - Model-generated compound convex collision for body panels, roof, cage, and fixtures
 - Welded fixed-step mass-spring soft bodies with world collision and impact response
@@ -47,7 +62,7 @@ See `CONTROL.md` for socket-driven fast-forward tests and screenshot timing.
 - Model-derived inertia/center of mass and center-of-mass-correct point velocities
 - First-person and chase cameras, speed/gear HUD, and minimap
 - In-engine GPU screenshot capture, including windowless `--headless` capture
-- Local Unix-socket programmatic driving, camera, screenshot, status, and quit
+- Local Unix-socket programmatic menu, driving, camera, screenshot, status, and quit
 
 No AI opponents or race modes are enabled yet. The vehicle and map JSON files in
 `assets/content/` are the first modding interface; see `assets/content/README.md`.
@@ -64,11 +79,14 @@ windowless headless test runs, and screenshot CLI options.
 cargo fmt
 cargo test
 cargo clippy --all-targets -- -D warnings
-# Windowless driving/screenshot smoke test (see CONTROL.md):
+# Windowless menu capture:
 env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --headless \
-  --chase --screenshot-delay 120 --screenshot-path /tmp/racetral.png
+  --screenshot-delay 120 --screenshot-path /tmp/racetral-menu.png
+# Windowless gameplay capture (bypass the menu):
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --headless --skip-menu --chase \
+  --screenshot-delay 120 --screenshot-path /tmp/racetral.png
 # Uncapped fixed-step gameplay test (fast-forward implies --headless):
-env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --fast-forward \
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --fast-forward --skip-menu \
   --control-socket /tmp/racetral.sock
 tools/build_blender_assets.sh  # optional: rebuild Blender sources and GLBs
 ```

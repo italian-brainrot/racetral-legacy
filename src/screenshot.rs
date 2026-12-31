@@ -33,6 +33,9 @@ pub fn create_headless_target(images: &mut Assets<Image>) -> RenderTarget {
 #[derive(Resource, Debug)]
 pub struct ScreenshotSettings {
     pub headless: bool,
+    /// Start directly in free roam with the first catalog entries. This is
+    /// useful for existing gameplay automation; normal launches show the menu.
+    pub skip_menu: bool,
     pub output_dir: PathBuf,
     pub auto_output: Option<PathBuf>,
     pub auto_capture: bool,
@@ -48,6 +51,7 @@ impl Default for ScreenshotSettings {
     fn default() -> Self {
         Self {
             headless: false,
+            skip_menu: false,
             output_dir: PathBuf::from("screenshots"),
             auto_output: None,
             auto_capture: false,
@@ -68,6 +72,7 @@ impl ScreenshotSettings {
         while let Some(argument) = args.next() {
             match argument.as_str() {
                 "--headless" => settings.headless = true,
+                "--skip-menu" | "--free-roam" => settings.skip_menu = true,
                 // Parsed by `fast_forward::FastForwardSettings`.
                 "--fast-forward" => {}
                 "--screenshot" => {

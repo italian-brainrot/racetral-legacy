@@ -905,10 +905,11 @@ mod tests {
     use super::*;
 
     fn vehicle_definition() -> VehicleDefinition {
-        crate::content::Content::load_from(
+        crate::content::ContentCatalog::load_from(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/content"),
         )
         .expect("base vehicle content should load")
+        .default_content()
         .vehicle
     }
 

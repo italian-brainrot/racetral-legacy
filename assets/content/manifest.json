@@ -1,4 +1,4 @@
 {
-  "vehicle": "vehicles/dune_rattler.json",
-  "map": "maps/red_dunes.json"
+  "vehicles": ["vehicles/dune_rattler.json"],
+  "maps": ["maps/red_dunes.json"]
 }
