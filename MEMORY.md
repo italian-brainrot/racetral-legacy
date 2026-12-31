@@ -11,7 +11,13 @@
   the spare. Shared fixture collections are roll cage, light bar, and seat.
 - Vehicle JSON includes `model`, `wheel_model`, source wheel dimensions,
   `collider_size` (loading fallback only), and reusable `fixtures` with
-  position/rotation/scale.
+  position/rotation/scale. Drivetrain tuning is also data-driven:
+  `engine_torque`, `rolling_resistance`, and `aerodynamic_drag` (kg/m). The
+  base Dune Rattler uses 1200 Nm, 0.012 rolling resistance, and 1.1 quadratic
+  air drag for approximately 150 km/h on flat terrain.
+- Rolling resistance is a load-based force opposing the contact velocity in
+  both forward and reverse, with a small zero-speed dead zone. Air drag is
+  quadratic and opposes chassis velocity; neither directly sets vehicle speed.
 - `shared/rocks.blend` contains four marked, flat-based rock collections;
   `models/shared/rocks/rock_*.glb` are their runtime exports. Map rock entries
   use `model`, `position`, `rotation`, and `scale`, not radius/height cylinders.
@@ -69,11 +75,12 @@
 
 ## Validation
 
-- `cargo test` (27 tests), including base vehicle/rock JSON and referenced asset
+- `cargo test` (29 tests), including base vehicle/rock JSON and referenced asset
   checks, exact static triangle-mesh collision selection, welded soft-body
   construction, impact response, bounded/static settling,
-  suspension contact, slope-damper, landing, tire-basis, and chase-camera
-  centering, roll, damping, and map-wrap regressions.
+  suspension contact, slope-damper, landing, tire-basis, forward/reverse
+  rolling resistance, quadratic drag, and chase-camera centering, roll,
+  damping, and map-wrap regressions.
 - `cargo clippy --all-targets -- -D warnings`.
 - Blender rebuild and generic export helper verified; linked library paths and
   asset-marked collections checked by reopening the vehicle and rock `.blend`
@@ -81,6 +88,8 @@
   exclude the preview scene.
 - Live socket tests verified acceleration, steering, braking, status, screenshot,
   camera/recovery commands, and clean quit without synthetic window input.
+  Final drivetrain checks reached about 150.5 km/h and 100 km/h in about 10
+  seconds on a temporary flat map; the original dunes were restored afterward.
   Initialization generated 111 model colliders and 35 soft bodies. An `invert`
   socket test verified the upside-down roof rests on the terrain at y≈1.36 and
   `recover` returns to the upright ride height y≈1.04; a long drive also crossed

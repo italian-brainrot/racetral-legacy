@@ -11,6 +11,15 @@ Rust.
 engine, colours, spawn offset, and visual assets. Dimensions are metres and
 forces are SI units.
 
+- `engine_torque` is the torque sent to each driven wheel before the speed-based
+  torque curve. Increase it to improve launch and pulling power.
+- `rolling_resistance` is a dimensionless, load-based tire resistance coefficient.
+  It opposes forward and reverse motion without growing with speed.
+- `aerodynamic_drag` is the quadratic air-drag coefficient in kg/m. It limits
+  high-speed running while leaving low-speed acceleration responsive; `0.0`
+  disables air drag. Older vehicle files default to no air drag and a rolling
+  resistance of `0.012`.
+
 - `model` is the Blender-exported body GLB.
 - `wheel_model` is a reusable wheel GLB. The supplied wheel is a unit wheel;
   `wheel_model_radius` and `wheel_model_width` describe its source dimensions.

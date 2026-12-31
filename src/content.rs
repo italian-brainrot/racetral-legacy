@@ -106,6 +106,12 @@ pub struct VehicleDefinition {
     pub description: String,
     pub mass: f32,
     pub engine_torque: f32,
+    /// Load-based rolling resistance coefficient (dimensionless).
+    #[serde(default = "default_rolling_resistance")]
+    pub rolling_resistance: f32,
+    /// Quadratic air-drag coefficient in kg/m. Zero disables air drag.
+    #[serde(default)]
+    pub aerodynamic_drag: f32,
     pub wheel_radius: f32,
     pub wheel_width: f32,
     pub wheelbase: f32,
@@ -148,6 +154,10 @@ pub struct FixtureDefinition {
     pub scale: [f32; 3],
 }
 
+fn default_rolling_resistance() -> f32 {
+    0.012
+}
+
 fn default_wheel_model_radius() -> f32 {
     1.0
 }
@@ -185,6 +195,14 @@ impl VehicleDefinition {
         }
         if self.suspension_travel < 0.0 || !self.suspension_travel.is_finite() {
             return Err("vehicle suspension travel must be finite and non-negative".into());
+        }
+        for (name, value) in [
+            ("rolling resistance", self.rolling_resistance),
+            ("aerodynamic drag", self.aerodynamic_drag),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(format!("vehicle {name} must be finite and non-negative"));
+            }
         }
         if self.spawn.iter().any(|v| !v.is_finite()) {
             return Err("vehicle spawn must be finite".into());

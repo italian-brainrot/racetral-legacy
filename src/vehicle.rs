@@ -148,6 +148,32 @@ fn tire_basis(rotation: Quat, steer: f32, normal: Vec3) -> (Vec3, Vec3) {
     (forward, right)
 }
 
+/// Load-based rolling resistance opposes the wheel's rolling direction. The
+/// sign follows the contact velocity so reverse does not get forward resistance.
+fn rolling_resistance_force(
+    wheel_forward: Vec3,
+    wheel_forward_speed: f32,
+    normal_force: f32,
+    coefficient: f32,
+) -> Vec3 {
+    let direction = if wheel_forward_speed.abs() > 0.001 {
+        wheel_forward_speed.signum()
+    } else {
+        0.0
+    };
+    -wheel_forward * direction * normal_force * coefficient
+}
+
+/// Quadratic air drag, with the coefficient expressed in kg/m.
+fn aerodynamic_drag_force(velocity: Vec3, coefficient: f32) -> Vec3 {
+    let speed = velocity.length();
+    if speed > 0.001 {
+        -velocity * speed * coefficient
+    } else {
+        Vec3::ZERO
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Dirt,
@@ -654,6 +680,14 @@ pub fn vehicle_physics(
         vehicle.steering += (target_steering - vehicle.steering) * (dt * 8.0).min(1.0);
 
         forces.apply_linear_acceleration(Vec3::NEG_Y * GRAVITY);
+        // Quadratic air drag limits high-speed running without sacrificing
+        // low-speed acceleration or directly setting the chassis velocity.
+        if definition.aerodynamic_drag > 0.0 {
+            forces.apply_force(aerodynamic_drag_force(
+                linear_velocity,
+                definition.aerodynamic_drag,
+            ));
+        }
         let filter = vehicle_query_filter(entity, &children, &colliders);
         let mut strongest_impact = 0.0_f32;
         let mut strongest_impact_point = position;
@@ -732,10 +766,17 @@ pub fn vehicle_physics(
             let tire_force = wheel_forward * longitudinal + wheel_right * lateral;
             if normal_force > 0.0 {
                 forces.apply_force_at_point(tire_force, contact_point);
-                // Rolling resistance is small compared with tire slip and helps
-                // the car settle without introducing a scripted speed cap.
+                // Rolling resistance is a force proportional to tire load,
+                // not a power-like term proportional to vehicle speed. Keeping
+                // it load-based lets the engine, rather than an ever-growing
+                // resistance force, determine the car's high-speed limit.
                 forces.apply_force_at_point(
-                    -wheel_forward * wheel_forward_speed * normal_force * 0.012,
+                    rolling_resistance_force(
+                        wheel_forward,
+                        wheel_forward_speed,
+                        normal_force,
+                        definition.rolling_resistance,
+                    ),
                     contact_point,
                 );
             }
@@ -971,6 +1012,32 @@ mod tests {
         assert!(forward.dot(right).abs() < 0.0001);
         assert!((forward.length() - 1.0).abs() < 0.0001);
         assert!((right.length() - 1.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn rolling_resistance_opposes_both_directions_without_speed_growth() {
+        let forward = Vec3::NEG_Z;
+        for speed in [10.0, 40.0, -10.0] {
+            let velocity = forward * speed;
+            let force = rolling_resistance_force(forward, speed, 1_000.0, 0.012);
+            assert!(force.dot(velocity) < 0.0);
+            assert!((force.length() - 12.0).abs() < 0.0001);
+        }
+        assert_eq!(
+            rolling_resistance_force(forward, 0.0, 1_000.0, 0.012),
+            Vec3::ZERO
+        );
+    }
+
+    #[test]
+    fn aerodynamic_drag_is_opposing_and_quadratic() {
+        let velocity = Vec3::new(3.0, 4.0, 0.0);
+        let force = aerodynamic_drag_force(velocity, 2.0);
+        assert!(force.dot(velocity) < 0.0);
+        assert!((force.length() - 50.0).abs() < 0.0001);
+        let doubled = aerodynamic_drag_force(velocity * 2.0, 2.0);
+        assert!((doubled.length() - 200.0).abs() < 0.0001);
+        assert_eq!(aerodynamic_drag_force(Vec3::ZERO, 2.0), Vec3::ZERO);
     }
 
     #[test]
