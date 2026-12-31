@@ -7,14 +7,16 @@ Run through tools/build_blender_assets.sh, or directly with Blender:
 
 The modelling convention is Blender Z-up and -Y forward.  The glTF exporter
 converts that to glTF Y-up; Bevy's glTF scene conversion then makes -Z forward.
-All dimensions are metres.  The shared wheel is a unit wheel (radius 1, width
+All dimensions are metres. The shared wheel is a unit wheel (radius 1, width
 1) so one asset can be scaled to different vehicles without editing its mesh.
+Static rocks live in shared/rocks.blend and are exported as separate GLB scenes.
 """
 
 from __future__ import annotations
 
 import math
 import os
+import random
 from pathlib import Path
 import sys
 
@@ -36,6 +38,7 @@ for directory in (
     BLENDER / "shared",
     BLENDER / "vehicles",
     MODELS / "shared" / "fixtures",
+    MODELS / "shared" / "rocks",
     MODELS / "vehicles",
     RENDERS,
 ):
@@ -45,8 +48,8 @@ bpy.context.preferences.filepaths.save_version = 0
 
 
 def fresh_scene() -> None:
-    # Keep the material datablocks alive: they are shared by all three source
-    # files.  Removing objects/collections instead of reading factory settings
+    # Keep material datablocks alive across source builds. Removing
+    # objects/collections instead of reading factory settings
     # also makes repeated builds in one Blender process deterministic.
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
@@ -152,6 +155,9 @@ TAILLIGHT = material(
 )
 FABRIC = material("Seat_Fabric", "#202A2D", roughness=0.94)
 GROUND = material("Preview_Ground", "#777065", roughness=0.95)
+# Created only when build_rocks() runs, so vehicle/shared source files do not
+# acquire unused rock materials as a side effect of the asset build.
+ROCK_MATERIALS = []
 
 
 def assign_material(obj, mat) -> None:
@@ -368,8 +374,17 @@ def mark_collection(target, description: str) -> None:
     target.asset_data.tags.new("racetral")
 
 
+def deselect_all() -> None:
+    # Clear selections in every scene, including optional preview scenes, so
+    # use_selection=True can never export an unrelated preview object.
+    for scene in bpy.data.scenes:
+        for view_layer in scene.view_layers:
+            for obj in scene.objects:
+                obj.select_set(False, view_layer=view_layer)
+
+
 def select_collection(target) -> None:
-    bpy.ops.object.select_all(action="DESELECT")
+    deselect_all()
     objects = list(target.all_objects)
     for obj in objects:
         obj.select_set(True)
@@ -383,6 +398,8 @@ def export_collection(target, path: Path) -> None:
         filepath=str(path),
         export_format="GLB",
         use_selection=True,
+        # Keep optional preview scenes out of the runtime glTF scene list.
+        use_active_scene=True,
         export_yup=True,
         export_apply=True,
         export_animations=False,
@@ -992,10 +1009,175 @@ def build_vehicle() -> None:
     print(f"RENDERED {(RENDERS / 'dune_rattler.png').relative_to(ROOT)}")
 
 
+def make_rock(
+    name: str,
+    target,
+    radius_x: float,
+    radius_y: float,
+    height: float,
+    seed: int,
+    notch: int,
+):
+    """Make a closed, flat-based, faceted boulder at the collection origin.
+
+    The radial rings deliberately include an inward notch.  This is useful as
+    a regression asset: a convex hull would bridge that notch, while the
+    runtime's static triangle-mesh collider follows the actual surface.
+    """
+    rng = random.Random(seed)
+    segments = 11 if seed % 2 else 9
+    ring_specs = (
+        (0.00, 0.64),
+        (0.10, 0.94),
+        (0.38, 1.00),
+        (0.68, 0.80),
+        (0.88, 0.46),
+    )
+    vertices = []
+    for ring_index, (z_fraction, ring_radius) in enumerate(ring_specs):
+        angle_offset = (ring_index % 2) * math.pi / segments + rng.uniform(-0.045, 0.045)
+        for segment in range(segments):
+            angle = TAU * segment / segments + angle_offset
+            radial_noise = rng.uniform(0.82, 1.14)
+            if ring_index in (1, 2) and segment == notch:
+                radial_noise *= 0.58
+            x = radius_x * ring_radius * radial_noise * math.cos(angle)
+            y = radius_y * ring_radius * radial_noise * math.sin(angle)
+            z = height * z_fraction
+            if ring_index > 0:
+                z += rng.uniform(-0.022, 0.022) * height
+            vertices.append((x, y, z))
+
+    top = len(vertices)
+    vertices.append((radius_x * 0.10, -radius_y * 0.08, height))
+    faces = []
+    for ring_index in range(len(ring_specs) - 1):
+        for segment in range(segments):
+            next_segment = (segment + 1) % segments
+            a = ring_index * segments + segment
+            b = ring_index * segments + next_segment
+            c = (ring_index + 1) * segments + next_segment
+            d = (ring_index + 1) * segments + segment
+            faces.append((a, b, c, d))
+    faces.append(tuple(reversed(range(segments))))
+    top_ring = (len(ring_specs) - 1) * segments
+    for segment in range(segments):
+        faces.append((top_ring + segment, top_ring + (segment + 1) % segments, top))
+
+    root = empty(name + "_Root", target)
+    root["asset_type"] = "static_prop"
+    physics_flags(root, collision=True, soft_body=False)
+    obj = mesh_object(name, vertices, faces, target, ROCK_MATERIALS[0], root)
+    for mat in ROCK_MATERIALS[1:]:
+        assign_material(obj, mat)
+    for polygon in obj.data.polygons:
+        polygon.use_smooth = False
+        roll = rng.random()
+        polygon.material_index = (
+            0 if roll < 0.24 else 1 if roll < 0.64 else 2 if roll < 0.90 else 3
+        )
+    obj["asset_type"] = "static_prop"
+    obj["collision_shape"] = "triangle_mesh"
+    return obj
+
+
+def build_rocks() -> None:
+    """Build the editable rock library, runtime GLBs, and a preview scene."""
+    fresh_scene()
+    ROCK_MATERIALS.clear()
+    ROCK_MATERIALS.extend(
+        [
+            material("Rock_Slate", "#51493F", roughness=0.97),
+            material("Rock_Warm", "#71604E", roughness=0.96),
+            material("Rock_Light", "#897157", roughness=0.95),
+            material("Rock_Dust", "#9A8264", roughness=0.98),
+        ]
+    )
+    source_scene = bpy.context.scene
+    source_scene.render.filepath = "//../../../docs/renders/rocks.png"
+    specs = (
+        ("Rock_A", "rock_a", 2.20, 1.90, 3.40, 101, 2),
+        ("Rock_B", "rock_b", 1.50, 1.35, 2.40, 202, 5),
+        ("Rock_C", "rock_c", 3.00, 2.60, 4.80, 303, 1),
+        ("Rock_D", "rock_d", 2.00, 1.80, 3.10, 404, 6),
+    )
+    rock_collections = []
+    for name, file_name, radius_x, radius_y, height, seed, notch in specs:
+        target = collection(name)
+        make_rock(name, target, radius_x, radius_y, height, seed, notch)
+        mark_collection(target, f"Racetral static boulder: {file_name}. Flat base at Z=0.")
+        rock_collections.append((target, file_name))
+
+    rock_path = BLENDER / "shared" / "rocks.blend"
+    save_blend(rock_path)
+    for target, file_name in rock_collections:
+        export_collection(target, MODELS / "shared" / "rocks" / f"{file_name}.glb")
+
+    # Keep a separate preview scene so the asset collections remain at the
+    # origin for clean exports while the .blend includes a useful preview.
+    preview_scene = bpy.data.scenes.new("Rock_Preview")
+    bpy.context.window.scene = preview_scene
+    preview_scene.unit_settings.system = "METRIC"
+    preview_scene.unit_settings.scale_length = 1.0
+    preview = collection("Preview")
+    box("Preview_Ground", (30.0, 30.0, 0.05), (0.0, 0.0, -0.06), preview, GROUND)
+    positions = ((-3.5, -2.0, 0.0), (3.5, -2.0, 0.0), (-3.5, 3.0, 0.0), (3.5, 3.0, 0.0))
+    for index, ((target, _file_name), position) in enumerate(zip(rock_collections, positions)):
+        instance = collection_instance(
+            f"Preview_{target.name}", target, preview, position
+        )
+        instance.rotation_euler = (0.0, 0.0, index * 0.37)
+
+    camera_data = bpy.data.cameras.new("Rock_Preview_Camera")
+    camera = bpy.data.objects.new("Rock_Preview_Camera", camera_data)
+    preview.objects.link(camera)
+    camera.location = (10.0, -14.0, 9.0)
+    camera.rotation_euler = (Vector((0.0, 0.0, 1.4)) - camera.location).to_track_quat("-Z", "Y").to_euler()
+    camera_data.lens = 48
+    preview_scene.camera = camera
+    for name, location, energy, size in (
+        ("Key", (2.0, -6.0, 10.0), 1500.0, 7.0),
+        ("Fill", (-6.0, -1.0, 6.0), 900.0, 6.0),
+        ("Rim", (3.0, 7.0, 8.0), 1200.0, 5.0),
+    ):
+        light_data = bpy.data.lights.new(name, type="AREA")
+        light_data.energy = energy
+        light_data.shape = "DISK"
+        light_data.size = size
+        light = bpy.data.objects.new(name, light_data)
+        preview.objects.link(light)
+        light.location = location
+        light.rotation_euler = (Vector((0.0, 0.0, 1.0)) - light.location).to_track_quat("-Z", "Y").to_euler()
+    world = bpy.data.worlds.new("Rock_Preview_World")
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.12, 0.15, 0.17, 1.0)
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.5
+    preview_scene.world = world
+    preview_scene.render.engine = "BLENDER_WORKBENCH"
+    preview_scene.display.shading.light = "STUDIO"
+    preview_scene.display.shading.color_type = "MATERIAL"
+    preview_scene.display.shading.show_shadows = True
+    preview_scene.display.shading.show_cavity = True
+    preview_scene.display.shading.cavity_type = "BOTH"
+    preview_scene.render.resolution_x = 1200
+    preview_scene.render.resolution_y = 750
+    preview_scene.render.resolution_percentage = 100
+    preview_scene.render.image_settings.file_format = "PNG"
+    # rocks.blend is three directories below the project root.
+    preview_scene.render.filepath = "//../../../docs/renders/rocks.png"
+    bpy.ops.render.render(write_still=True)
+    print(f"RENDERED {(RENDERS / 'rocks.png').relative_to(ROOT)}")
+
+    bpy.context.window.scene = source_scene
+    deselect_all()
+    save_blend(rock_path)
+
+
 def main() -> None:
     print(f"Building Blender assets in {ROOT}")
     build_shared_libraries()
     build_vehicle()
+    build_rocks()
     print("Blender asset build complete")
 
 

@@ -50,6 +50,8 @@ python3 tools/control.py /tmp/racetral.sock steer -0.5
 python3 tools/control.py /tmp/racetral.sock throttle 0
 python3 tools/control.py /tmp/racetral.sock steer 0
 python3 tools/control.py /tmp/racetral.sock camera chase
+# Place the car on the terrain beside the first rock for a collision test:
+python3 tools/control.py /tmp/racetral.sock teleport -24 -10 0
 # Optional roof-collision regression check:
 python3 tools/control.py /tmp/racetral.sock invert
 sleep 2
@@ -77,6 +79,7 @@ ok speed=6.51 x=2.42 y=1.08 z=-16.10 gear=D
 | `camera first|chase|toggle` | Set or toggle the camera |
 | `recover` | Flip the vehicle upright at its current position and reset soft bodies |
 | `invert` | Place the vehicle upside down for collision/recovery testing |
+| `teleport X Z [YAW]` | Place the vehicle on the terrain at `[X, Z]`, facing `YAW` radians (default `0`) |
 | `screenshot [path]` | Capture the current render target asynchronously |
 | `status` | Return speed, position, and gear |
 | `quit` | Exit the game |

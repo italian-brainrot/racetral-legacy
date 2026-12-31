@@ -36,5 +36,25 @@ and static rocks. The terrain wraps at `size`; all dune waves use integer
 frequencies so opposite edges match. The vehicle spawn offset is added to the
 map spawn when placing the first car.
 
+Each rock is a Blender-exported GLB instance rather than a procedural mesh:
+
+```json
+{
+  "position": [-24.0, -18.0],
+  "model": "models/shared/rocks/rock_a.glb",
+  "rotation": [0.0, 0.35, 0.0],
+  "scale": [1.0, 1.0, 1.0]
+}
+```
+
+`position` is `[x, z]` in metres and is placed on the analytic terrain height.
+`model` is relative to `assets/`; `rotation` is XYZ Euler radians in game
+coordinates, and `scale` defaults to `[1, 1, 1]`. Author static models with
+their base at Blender Z=0. The runtime generates exact triangle-mesh collision
+from the imported GLB primitives, including concavities and instance transforms;
+there is no separate radius/height cylinder.
+
 The JSON schemas and content IDs are the stable modding boundary. Blender is
-the authoring tool for vehicle meshes; glTF is the runtime interchange format.
+the authoring tool for vehicle and static prop meshes; glTF is the runtime
+interchange format. See `../blender/README.md` for the editable `.blend`
+libraries and export commands.

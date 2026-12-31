@@ -30,7 +30,8 @@ is intended for inspecting the model and tuning the suspension.
 - Welded fixed-step mass-spring soft bodies with world collision and impact response
 - Wheel angular dynamics, tire slip, braking, reverse, and handbrake
 - Blender-authored low-poly buggy with reusable wheel and fixture glTF assets
-- Periodic heightfield terrain with ramps and solid rock colliders
+- Four Blender-authored rock variants with exact model-derived triangle collision
+- Periodic heightfield terrain with ramps and solid static props
 - Model-derived inertia/center of mass and center-of-mass-correct point velocities
 - First-person and chase cameras, speed/gear HUD, and minimap
 - In-engine GPU screenshot capture, including windowless `--headless` capture
@@ -38,10 +39,11 @@ is intended for inspecting the model and tuning the suspension.
 
 No AI opponents or race modes are enabled yet. The vehicle and map JSON files in
 `assets/content/` are the first modding interface; see `assets/content/README.md`.
-Vehicle meshes are authored in Blender; see `assets/blender/README.md` for the
-shared wheel/fixture libraries and export commands. Rebuild the supplied assets
-with `tools/build_blender_assets.sh`, or export a new body collection with
-`tools/export_blender_glb.sh`. See `CONTROL.md` for the socket protocol,
+Vehicle and static prop meshes are authored in Blender; see
+`assets/blender/README.md` for the shared wheel/fixture/rock libraries and export
+commands. Rebuild the supplied assets with `tools/build_blender_assets.sh`, or
+export a new collection with `tools/export_blender_glb.sh`. Map rock entries
+reference those GLBs directly. See `CONTROL.md` for the socket protocol,
 windowless headless test runs, and screenshot CLI options.
 
 ## Development
@@ -58,7 +60,9 @@ tools/build_blender_assets.sh  # optional: rebuild Blender sources and GLBs
 
 Physics runs at 120 Hz. The chassis uses Avian for collision and spatial queries;
 the tire and suspension model is implemented in `src/vehicle.rs` so it can be
-replaced or extended independently of rendering. `src/softbody.rs` integrates
-welded particle meshes in world space and writes their deformation back into
+replaced or extended independently of rendering. Static map props use Avian's
+mesh hierarchy collider constructor so their imported triangles, rather than a
+convex hull or a hand-written primitive, define collision. `src/softbody.rs`
+integrates welded particle meshes in world space and writes their deformation back into
 the imported mesh buffers. Blender object extras control which primitives are
 solid and deformable; see `assets/blender/README.md`.

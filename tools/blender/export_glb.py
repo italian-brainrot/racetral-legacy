@@ -5,9 +5,11 @@ Example (from the repository root):
     tools/export_blender_glb.sh assets/blender/vehicles/my_car.blend \
         --collection Body --output assets/models/vehicles/my_car.glb
 
-The collection's objects are selected and exported with Y-up conversion,
-extras, and no animation/camera/light data.  This is intentionally a small
-utility; the supplied asset build script contains the shared-library workflow.
+The collection's objects are selected from the active asset scene and exported
+with Y-up conversion, extras, and no animation/camera/light data. Other scenes,
+such as a preview scene in a shared asset library, are excluded. This is
+intentionally a small utility; the supplied asset build script contains the
+shared-library workflow.
 """
 
 from __future__ import annotations
@@ -33,7 +35,13 @@ def main() -> None:
     if not objects:
         parser.error(f"collection {options.collection!r} has no objects")
 
-    bpy.ops.object.select_all(action="DESELECT")
+    # A .blend may contain a separate preview scene with its own selection.
+    # Clear every object, not just the active view layer, so preview geometry
+    # can never leak into a collection export.
+    for scene in bpy.data.scenes:
+        for view_layer in scene.view_layers:
+            for obj in scene.objects:
+                obj.select_set(False, view_layer=view_layer)
     for obj in objects:
         obj.select_set(True)
     bpy.context.view_layer.objects.active = objects[0]
@@ -43,6 +51,9 @@ def main() -> None:
         filepath=str(output),
         export_format="GLB",
         use_selection=True,
+        # Asset libraries may also contain a preview scene. Export only the
+        # active asset scene so Scene(0) is the collection being requested.
+        use_active_scene=True,
         export_yup=True,
         export_apply=True,
         export_animations=False,

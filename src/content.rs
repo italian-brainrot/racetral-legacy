@@ -35,13 +35,37 @@ impl Content {
         vehicle.validate()?;
         validate_vehicle_assets(root, &vehicle)?;
         map.validate()?;
+        validate_map_assets(root, &map)?;
         Ok(Self { vehicle, map })
     }
 }
 
+fn validate_asset(assets_root: &Path, kind: &str, path: &Path) -> Result<(), String> {
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "{kind} asset must be a relative path inside assets/"
+        ));
+    }
+    let full_path = assets_root.join(path);
+    if !full_path.is_file() {
+        return Err(format!(
+            "{kind} asset does not exist: {}",
+            full_path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn validate_vehicle_assets(root: &Path, vehicle: &VehicleDefinition) -> Result<(), String> {
     let assets_root = root.parent().unwrap_or(root);
-    let mut paths = vec![("body", &vehicle.model), ("wheel", &vehicle.wheel_model)];
+    let mut paths = vec![
+        ("vehicle body", &vehicle.model),
+        ("wheel", &vehicle.wheel_model),
+    ];
     paths.extend(
         vehicle
             .fixtures
@@ -49,22 +73,15 @@ fn validate_vehicle_assets(root: &Path, vehicle: &VehicleDefinition) -> Result<(
             .map(|fixture| ("fixture", &fixture.asset)),
     );
     for (kind, path) in paths {
-        if path.is_absolute()
-            || path
-                .components()
-                .any(|part| matches!(part, std::path::Component::ParentDir))
-        {
-            return Err(format!(
-                "vehicle {kind} asset must be a relative path inside assets/"
-            ));
-        }
-        let full_path = assets_root.join(path);
-        if !full_path.is_file() {
-            return Err(format!(
-                "vehicle {kind} asset does not exist: {}",
-                full_path.display()
-            ));
-        }
+        validate_asset(assets_root, kind, path)?;
+    }
+    Ok(())
+}
+
+fn validate_map_assets(root: &Path, map: &MapDefinition) -> Result<(), String> {
+    let assets_root = root.parent().unwrap_or(root);
+    for rock in &map.rocks {
+        validate_asset(assets_root, "rock", &rock.model)?;
     }
     Ok(())
 }
@@ -127,7 +144,7 @@ pub struct FixtureDefinition {
     /// XYZ Euler angles in radians, in the vehicle's Bevy coordinate system.
     #[serde(default)]
     pub rotation: [f32; 3],
-    #[serde(default = "default_fixture_scale")]
+    #[serde(default = "default_unit_scale")]
     pub scale: [f32; 3],
 }
 
@@ -143,7 +160,7 @@ fn default_collider_size() -> [f32; 3] {
     [1.62, 0.54, 3.28]
 }
 
-fn default_fixture_scale() -> [f32; 3] {
+fn default_unit_scale() -> [f32; 3] {
     [1.0; 3]
 }
 
@@ -257,8 +274,13 @@ pub struct RampDefinition {
 #[derive(Clone, Debug, Deserialize)]
 pub struct RockDefinition {
     pub position: [f32; 2],
-    pub radius: f32,
-    pub height: f32,
+    /// Blender-exported GLB scene, relative to `assets/`.
+    pub model: PathBuf,
+    /// XYZ Euler angles in radians, in the game's coordinate system.
+    #[serde(default)]
+    pub rotation: [f32; 3],
+    #[serde(default = "default_unit_scale")]
+    pub scale: [f32; 3],
 }
 
 impl MapDefinition {
@@ -288,11 +310,11 @@ impl MapDefinition {
             }
         }
         for rock in &self.rocks {
-            if rock.radius <= 0.0
-                || rock.height <= 0.0
-                || rock.position.iter().any(|v| !v.is_finite())
+            if rock.position.iter().any(|v| !v.is_finite())
+                || rock.rotation.iter().any(|v| !v.is_finite())
+                || rock.scale.iter().any(|v| !v.is_finite() || *v <= 0.0)
             {
-                return Err("map contains an invalid rock".into());
+                return Err("map contains an invalid rock transform".into());
             }
         }
         Ok(())
@@ -352,6 +374,11 @@ mod tests {
         assert!(content.vehicle.fixtures.iter().all(|fixture| {
             let path = root.parent().unwrap().join(&fixture.asset);
             path.is_file()
+        }));
+        assert_eq!(content.map.rocks.len(), 4);
+        assert!(content.map.rocks.iter().all(|rock| {
+            let path = root.parent().unwrap().join(&rock.model);
+            path.is_file() && path.extension().is_some_and(|extension| extension == "glb")
         }));
     }
 }

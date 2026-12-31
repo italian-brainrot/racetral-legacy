@@ -19,9 +19,29 @@
     { "position": [48.0, 28.0], "size": [6.0, 10.0], "height": 2.2, "rotation": 0.65 }
   ],
   "rocks": [
-    { "position": [-24.0, -18.0], "radius": 2.2, "height": 3.4 },
-    { "position": [29.0, -12.0], "radius": 1.5, "height": 2.4 },
-    { "position": [-42.0, 35.0], "radius": 3.0, "height": 4.8 },
-    { "position": [62.0, -42.0], "radius": 2.0, "height": 3.1 }
+    {
+      "position": [-24.0, -18.0],
+      "model": "models/shared/rocks/rock_a.glb",
+      "rotation": [0.0, 0.35, 0.0],
+      "scale": [1.0, 1.0, 1.0]
+    },
+    {
+      "position": [29.0, -12.0],
+      "model": "models/shared/rocks/rock_b.glb",
+      "rotation": [0.0, 1.10, 0.0],
+      "scale": [1.0, 1.0, 1.0]
+    },
+    {
+      "position": [-42.0, 35.0],
+      "model": "models/shared/rocks/rock_c.glb",
+      "rotation": [0.0, -0.40, 0.0],
+      "scale": [1.0, 1.0, 1.0]
+    },
+    {
+      "position": [62.0, -42.0],
+      "model": "models/shared/rocks/rock_d.glb",
+      "rotation": [0.0, 2.00, 0.0],
+      "scale": [1.0, 1.0, 1.0]
+    }
   ]
 }

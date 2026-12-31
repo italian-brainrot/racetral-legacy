@@ -3,14 +3,21 @@
 ## Milestone 1
 
 - Bevy 0.20 + Avian 0.8, custom 120 Hz raycast vehicle physics.
-- Blender 5 `.blend` sources are the vehicle authoring format; Bevy loads
-  binary glTF (`.glb`) through `bevy_gltf` and `WorldAssetRoot`.
+- Blender 5 `.blend` sources are the authoring format for vehicles and static
+  map props; Bevy loads binary glTF (`.glb`) through `bevy_gltf` and
+  `WorldAssetRoot`.
 - `dune_rattler` has an angular open-cabin body, racing decals, linked shared
   fixtures, and a unit off-road wheel reused by all four driving wheels and
   the spare. Shared fixture collections are roll cage, light bar, and seat.
 - Vehicle JSON includes `model`, `wheel_model`, source wheel dimensions,
   `collider_size` (loading fallback only), and reusable `fixtures` with
   position/rotation/scale.
+- `shared/rocks.blend` contains four marked, flat-based rock collections;
+  `models/shared/rocks/rock_*.glb` are their runtime exports. Map rock entries
+  use `model`, `position`, `rotation`, and `scale`, not radius/height cylinders.
+  Static props use Avian `ColliderConstructorHierarchy` with `TrimeshFromMesh`,
+  preserving concavities and instance transforms. `src/model.rs` shares GLB
+  scene loading and static collision configuration.
 - Blender mesh extras `racetral_collision` and `racetral_soft_body` control the
   physics contract for current and future vehicles. Solid body/fixture primitives
   generate convex-hull colliders (planar fallback: trimesh); deformable body
@@ -39,9 +46,12 @@
 ## Tools
 
 - `tools/build_blender_assets.sh` rebuilds all supplied `.blend` files, GLBs,
-  and `docs/renders/dune_rattler.png`. It handles Blender's NumPy setup.
+  and `docs/renders/dune_rattler.png` plus `docs/renders/rocks.png`. It handles
+  Blender's NumPy setup. Exports use only the active asset scene, excluding
+  preview scenes and stale selections.
 - `tools/export_blender_glb.sh path/to/file.blend --collection Body --output
-  path/to/file.glb` exports future Blender collections.
+  path/to/file.glb` exports future Blender collections; it also works with the
+  multi-scene rock library.
 - `cargo run -- --screenshot-path /tmp/view.png` captures through Bevy's GPU
   readback and exits; `--chase` and `--screenshot-delay N` are also supported.
 - F2/F12 saves interactive screenshots.
@@ -51,19 +61,24 @@
 - For tests that must never open a window, use
   `env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --headless --control-socket /tmp/racetral.sock`.
   Headless disables winit and the primary window, renders to an off-screen GPU
-  image, and supports the same driving, camera, status, screenshot, and quit commands.
+  image, and supports the same driving, camera, status, screenshot, and quit
+  commands. `teleport X Z [YAW]` places the car on the terrain for repeatable
+  prop collision and screenshot tests.
 - Blender sources: `assets/blender/`; runtime models: `assets/models/`.
   Authoring and coordinate conventions are in `assets/blender/README.md`.
 
 ## Validation
 
-- `cargo test` (26 tests), including base vehicle JSON, referenced asset checks,
-  welded soft-body construction, impact response, bounded/static settling,
+- `cargo test` (27 tests), including base vehicle/rock JSON and referenced asset
+  checks, exact static triangle-mesh collision selection, welded soft-body
+  construction, impact response, bounded/static settling,
   suspension contact, slope-damper, landing, tire-basis, and chase-camera
   centering, roll, damping, and map-wrap regressions.
 - `cargo clippy --all-targets -- -D warnings`.
 - Blender rebuild and generic export helper verified; linked library paths and
-  asset-marked collections checked by reopening the vehicle `.blend`.
+  asset-marked collections checked by reopening the vehicle and rock `.blend`
+  files. Generic exports for all four rocks match the supplied GLB JSON and
+  exclude the preview scene.
 - Live socket tests verified acceleration, steering, braking, status, screenshot,
   camera/recovery commands, and clean quit without synthetic window input.
   Initialization generated 111 model colliders and 35 soft bodies. An `invert`
@@ -80,6 +95,9 @@
 - In-engine first-person and chase screenshots verified the Blender body,
   shared fixtures, shared wheels, and JSON paint overrides. The revised chase
   camera was also checked with automatic and scripted-driving headless captures.
+  A socket teleport/drive test placed the car beside `rock_a`, drove into it,
+  and stopped at the imported surface (z≈-14.58 with the rock at z=-18), with
+  the Blender rock visible in the GPU capture.
 
 ## Next physics/graphics work
 

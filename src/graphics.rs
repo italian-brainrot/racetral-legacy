@@ -28,26 +28,6 @@ pub fn box_mesh(size: Vec3) -> Mesh {
     Cuboid::new(size.x, size.y, size.z).into()
 }
 
-/// A low-poly boulder with a slightly irregular silhouette. The collider is a
-/// cylinder, while this mesh is intentionally less regular than the collider.
-pub fn rock_mesh(seed: u32) -> Mesh {
-    let mut mesh = Sphere::new(1.0).mesh().uv(7, 4);
-    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
-        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
-    {
-        for (index, position) in positions.iter_mut().enumerate() {
-            let n = hash01(index as u32 + seed);
-            let scale = 0.82 + n * 0.30;
-            position[0] *= scale;
-            position[1] *= 0.82 + hash01(index as u32 + seed + 19) * 0.25;
-            position[2] *= scale;
-        }
-    }
-    mesh.duplicate_vertices();
-    mesh.compute_flat_normals();
-    mesh
-}
-
 /// Tileable procedural dry earth. The Voronoi-ish cell edges read as cracks at
 /// driving speed, while the value noise prevents a flat plastic appearance.
 pub fn desert_texture() -> Image {

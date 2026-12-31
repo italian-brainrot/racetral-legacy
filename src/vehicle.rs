@@ -1,9 +1,9 @@
-use std::{collections::HashSet, path::Path};
+use std::collections::HashSet;
 
 use avian3d::prelude::*;
 use bevy::{
     camera::visibility::NoFrustumCulling,
-    gltf::{GltfAssetLabel, GltfExtras, GltfMaterialName, GltfMeshExtras},
+    gltf::{GltfExtras, GltfMaterialName, GltfMeshExtras},
     math::Affine3A,
     prelude::*,
     time::Fixed,
@@ -13,6 +13,7 @@ use crate::{
     content::{FixtureDefinition, VehicleDefinition},
     graphics::{hex_color, material},
     input::GameInput,
+    model::scene_handle,
     softbody::vehicle_query_filter,
 };
 
@@ -188,11 +189,6 @@ pub struct VehicleCollision {
 pub(crate) struct VehiclePaint {
     body: Handle<StandardMaterial>,
     accent: Handle<StandardMaterial>,
-}
-
-fn scene_handle(asset_server: &AssetServer, path: &Path) -> Handle<WorldAsset> {
-    let path = path.to_string_lossy().replace('\\', "/");
-    asset_server.load(GltfAssetLabel::Scene(0).from_asset(path))
 }
 
 fn fixture_transform(fixture: &FixtureDefinition) -> Transform {

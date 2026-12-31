@@ -1,8 +1,10 @@
 # Blender asset workflow
 
-Racetral vehicles are authored in Blender and exported as binary glTF (`.glb`).
-The `.blend` files are the editable sources; the `.glb` files in `assets/models/`
-are runtime assets.  Do not edit the GLBs by hand.
+Racetral vehicles and static map props are authored in Blender and exported as
+binary glTF (`.glb`). The `.blend` files are the editable sources; the `.glb`
+files in `assets/models/` are runtime assets. Do not edit the GLBs by hand.
+Procedural runtime rock meshes and hand-written rock collision dimensions are
+not part of the content workflow.
 
 ## Rebuild the supplied assets
 
@@ -17,14 +19,15 @@ This rebuilds:
 - `shared/offroad_wheel.blend` and `models/shared/offroad_wheel.glb`
 - `shared/fixtures.blend` and the three fixture GLBs (the spare reuses the wheel GLB)
 - `vehicles/dune_rattler.blend` and `models/vehicles/dune_rattler.glb`
-- `docs/renders/dune_rattler.png`
+- `shared/rocks.blend` and the four `models/shared/rocks/rock_*.glb` variants
+- `docs/renders/dune_rattler.png` and `docs/renders/rocks.png`
 
 The launcher handles Blender installations whose isolated Python cannot see
 NumPy.  Blender's glTF exporter requires NumPy.
 
-## Export a new vehicle
+## Export a new vehicle or static prop
 
-Create a collection named `Body` in a new `.blend` file, then run:
+Create a collection named `Body` in a new vehicle `.blend` file, then run:
 
 ```sh
 tools/export_blender_glb.sh assets/blender/vehicles/my_vehicle.blend \
@@ -35,7 +38,22 @@ Collection instances remain linked source assets; export each fixture
 collection separately when a runtime fixture GLB is needed. The supplied build
 script does this for the shared libraries.
 
-Reference that GLB from a vehicle JSON file:
+For a static map prop, use any descriptive collection name and export it the
+same way. For example, the supplied rock library contains `Rock_A` through
+`Rock_D`:
+
+```sh
+tools/export_blender_glb.sh assets/blender/shared/rocks.blend \
+  --collection Rock_A --output assets/models/shared/rocks/rock_a.glb
+```
+
+Reference the resulting GLB from a map's `rocks` entry. Static prop roots are
+placed at the terrain height; author the bottom of the model at Blender Z=0 so
+the visible mesh and its collision share the same origin. The map entry accepts
+`position` `[x, z]`, `model`, optional XYZ Euler `rotation`, and optional
+positive XYZ `scale` (all default to zero rotation and unit scale).
+
+Reference a vehicle GLB from a vehicle JSON file:
 
 ```json
 {
@@ -82,8 +100,8 @@ wheel asset with a 90-degree Y rotation and `(0.28, 0.40, 0.40)` scale.
 
 ## Physics metadata and generated meshes
 
-Every mesh object can carry two Boolean custom properties. They are exported as
-glTF node extras and read by Racetral at runtime:
+For vehicle meshes, every mesh object can carry two Boolean custom properties.
+They are exported as glTF node extras and read by Racetral at runtime:
 
 ```python
 obj["racetral_collision"] = True   # contribute a collision shape
@@ -108,10 +126,18 @@ The runtime uses the imported vertices for both systems:
   integrated at the fixed physics rate and mapped back through the same node
   transform for rendering.
 
-This means the roof, cage, bumpers, and other visible parts do not need separate
-hand-written collision dimensions. For concave future models, split the mesh into
-separate convex collision pieces before export; a single hull would incorrectly
-fill open cages and other concavities.
+This means the roof, cage, bumpers, and other visible vehicle parts do not need
+separate hand-written collision dimensions. For concave dynamic vehicle models,
+split the mesh into separate convex collision pieces before export; a single
+hull would incorrectly fill open cages and other concavities.
+
+Static map props use a different, exact collision path: Avian's
+`ColliderConstructorHierarchy` creates a triangle-mesh collider from every
+imported mesh primitive. It does not replace the surface with a convex hull, so
+rock clefts, overhangs, and other concavities remain in the collision shape.
+Node transforms and the map instance's rotation/scale apply to both rendering
+and collision. Static props do not use a cylinder/box fallback; their colliders
+appear when the asynchronous GLB scene is ready.
 
 ## Runtime material and JSON contract
 

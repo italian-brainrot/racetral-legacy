@@ -3,6 +3,7 @@ mod content;
 mod control;
 mod graphics;
 mod input;
+mod model;
 mod screenshot;
 mod softbody;
 mod terrain;
@@ -25,8 +26,9 @@ use bevy::{
 use camera::{CameraMode, spawn_camera, update_camera};
 use content::Content;
 use control::{ControlSettings, apply_commands, setup_control};
-use graphics::{desert_texture, hex_color, rock_mesh};
+use graphics::{desert_texture, hex_color};
 use input::GameInput;
+use model::{scene_handle, static_mesh_collision};
 use screenshot::{
     ScreenshotSettings, ScreenshotTarget, create_headless_target, screenshot_controls,
 };
@@ -191,26 +193,30 @@ fn setup(
         Name::new(format!("Terrain — {} — {}", map.id, map.name)),
     ));
 
-    let rock_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.30, 0.20, 0.15),
-        perceptual_roughness: 0.94,
-        ..default()
-    });
     for (index, rock) in map.rocks.iter().enumerate() {
         let x = rock.position[0];
         let z = rock.position[1];
         let base = height_at(map, x, z);
+        let rotation = Quat::from_euler(
+            EulerRot::XYZ,
+            rock.rotation[0],
+            rock.rotation[1],
+            rock.rotation[2],
+        );
         commands.spawn((
+            WorldAssetRoot(scene_handle(&asset_server, &rock.model)),
             RigidBody::Static,
-            Collider::cylinder(rock.radius * 0.86, rock.height),
-            Mesh3d(meshes.add(rock_mesh(index as u32 + map.seed))),
-            MeshMaterial3d(rock_material.clone()),
-            Transform::from_xyz(x, base + rock.height * 0.5, z).with_scale(Vec3::new(
-                rock.radius,
-                rock.height * 0.55,
-                rock.radius,
-            )),
-            Name::new(format!("Boulder {}", index + 1)),
+            // Static props use the imported triangles, not a convex hull or
+            // a hand-written primitive. Avian waits for the GLB scene and
+            // attaches each generated collider to its mesh node.
+            static_mesh_collision(),
+            Transform::from_xyz(x, base, z)
+                .with_rotation(rotation)
+                .with_scale(Vec3::from_array(rock.scale)),
+            GlobalTransform::default(),
+            Visibility::Visible,
+            InheritedVisibility::default(),
+            Name::new(format!("Boulder {} — {}", index + 1, rock.model.display())),
         ));
     }
 

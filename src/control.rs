@@ -19,8 +19,10 @@ use bevy::prelude::*;
 
 use crate::{
     camera::CameraMode,
+    content::Content,
     input::GameInput,
     screenshot::{ScreenshotTarget, request_screenshot},
+    terrain::height_at,
     vehicle::Vehicle,
 };
 
@@ -75,6 +77,7 @@ enum ControlCommand {
     Camera(CameraCommand),
     Recover,
     Invert,
+    Teleport { x: f32, z: f32, yaw: f32 },
     Screenshot(PathBuf),
     Status,
     Quit,
@@ -215,6 +218,18 @@ fn parse_command(line: &str) -> Result<ControlCommand, String> {
         }
         "recover" | "flip" => Ok(ControlCommand::Recover),
         "invert" | "upside-down" => Ok(ControlCommand::Invert),
+        "teleport" => {
+            let x = parse_finite(parts.next(), "x")?;
+            let z = parse_finite(parts.next(), "z")?;
+            let yaw = match parts.next() {
+                Some(value) => parse_finite(Some(value), "yaw")?,
+                None => 0.0,
+            };
+            if parts.next().is_some() {
+                return Err("teleport expects x, z, and optional yaw".into());
+            }
+            Ok(ControlCommand::Teleport { x, z, yaw })
+        }
         "screenshot" => {
             let path = parts
                 .next()
@@ -235,6 +250,17 @@ fn parse_command(line: &str) -> Result<ControlCommand, String> {
         }
         _ => Err(format!("unknown command: {command}")),
     }
+}
+
+fn parse_finite(value: Option<&str>, name: &str) -> Result<f32, String> {
+    let value = value
+        .ok_or_else(|| format!("missing {name}"))?
+        .parse::<f32>()
+        .map_err(|_| format!("invalid {name}: expected a number"))?;
+    if !value.is_finite() {
+        return Err(format!("{name} must be finite"));
+    }
+    Ok(value)
 }
 
 fn parse_unit(value: Option<&str>, minimum: f32, maximum: f32) -> Result<f32, String> {
@@ -294,6 +320,7 @@ pub fn apply_commands(
     channel: Option<Res<ControlChannel>>,
     mut input: ResMut<GameInput>,
     mut camera: ResMut<CameraMode>,
+    content: Res<Content>,
     screenshot_target: Res<ScreenshotTarget>,
     mut vehicles: Query<(
         &mut Vehicle,
@@ -301,6 +328,7 @@ pub fn apply_commands(
         &mut Rotation,
         &mut LinearVelocity,
         &mut AngularVelocity,
+        &mut Transform,
     )>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -338,12 +366,44 @@ pub fn apply_commands(
             ControlCommand::Invert => {
                 // Direct physics-state control for headless collision tests and
                 // for checking the recovery flow without window key events.
-                for (mut vehicle, mut position, mut rotation, mut linear, mut angular) in
-                    &mut vehicles
+                for (
+                    mut vehicle,
+                    mut position,
+                    mut rotation,
+                    mut linear,
+                    mut angular,
+                    mut transform,
+                ) in &mut vehicles
                 {
                     vehicle.impact = None;
                     rotation.0 *= Quat::from_rotation_x(std::f32::consts::PI);
                     position.0.y += 1.0;
+                    transform.translation = position.0;
+                    transform.rotation = rotation.0;
+                    linear.0 = Vec3::ZERO;
+                    angular.0 = Vec3::ZERO;
+                }
+            }
+            ControlCommand::Teleport { x, z, yaw } => {
+                // Place the car on the analytic terrain for repeatable
+                // headless collision and screenshot tests.
+                let y = height_at(&content.map, x, z) + 1.25;
+                for (
+                    mut vehicle,
+                    mut position,
+                    mut rotation,
+                    mut linear,
+                    mut angular,
+                    mut transform,
+                ) in &mut vehicles
+                {
+                    vehicle.impact = None;
+                    vehicle.forward_speed = 0.0;
+                    vehicle.speed = 0.0;
+                    position.0 = Vec3::new(x, y, z);
+                    rotation.0 = Quat::from_rotation_y(yaw);
+                    transform.translation = position.0;
+                    transform.rotation = rotation.0;
                     linear.0 = Vec3::ZERO;
                     angular.0 = Vec3::ZERO;
                 }
@@ -395,5 +455,11 @@ mod tests {
             parse_command("invert"),
             Ok(ControlCommand::Invert)
         ));
+        assert!(matches!(
+            parse_command("teleport -24 -10 0.5"),
+            Ok(ControlCommand::Teleport { x, z, yaw })
+                if (x + 24.0).abs() < 0.001 && (z + 10.0).abs() < 0.001 && (yaw - 0.5).abs() < 0.001
+        ));
+        assert!(parse_command("teleport 0 nope").is_err());
     }
 }
