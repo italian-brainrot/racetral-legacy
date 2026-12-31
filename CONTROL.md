@@ -2,6 +2,33 @@
 
 Racetral can be driven entirely from a local script. It does **not** need a
 focused window, synthetic key events, xdotool, or a window-manager capture API.
+The socket commands do not require focus **after launch**, but an ordinary
+`cargo run` still creates a window. Use `--headless` for test runs that must not
+create one at all.
+
+## Fully windowless test runs
+
+```sh
+# This also removes display variables, proving that no X/Wayland connection is needed.
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- \
+  --headless --control-socket /tmp/racetral.sock
+```
+
+Headless mode disables Bevy's winit event loop and primary window, renders the
+same scene and HUD into a 1280×720 off-screen GPU image, and uses the same
+physics and socket commands as interactive mode. It is not a physics-only mode:
+the `screenshot` command and `--screenshot-path` still perform GPU readback.
+
+For a single automatic capture with no window and no control client:
+
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- \
+  --headless --chase --screenshot-delay 120 \
+  --screenshot-path /tmp/racetral.png
+```
+
+For a driving test, start the headless socket command above and then use the
+client commands below, finishing with `quit`.
 
 ## Start the local control channel
 
@@ -68,4 +95,5 @@ cargo run -- --chase --screenshot-delay 600 --screenshot-path /tmp/racetral.png
 `--screenshot-delay` is measured in rendered frames and defaults to 120.
 Screenshots are written asynchronously; wait for the `Screenshot saved` log
 message before reading the file. The socket `screenshot` command uses the same
-path and does not require focus either.
+path and does not require focus either. Add `--headless` to either CLI form (or
+to the socket-enabled launch) when the test must not open a window.

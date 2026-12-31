@@ -18,7 +18,10 @@ use avian3d::prelude::Position;
 use bevy::prelude::*;
 
 use crate::{
-    camera::CameraMode, input::GameInput, screenshot::request_screenshot, vehicle::Vehicle,
+    camera::CameraMode,
+    input::GameInput,
+    screenshot::{ScreenshotTarget, request_screenshot},
+    vehicle::Vehicle,
 };
 
 #[derive(Resource, Clone, Debug, Default)]
@@ -289,6 +292,7 @@ pub fn apply_commands(
     channel: Option<Res<ControlChannel>>,
     mut input: ResMut<GameInput>,
     mut camera: ResMut<CameraMode>,
+    screenshot_target: Res<ScreenshotTarget>,
     vehicles: Query<(&Vehicle, &Position)>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -323,7 +327,9 @@ pub fn apply_commands(
                 };
             }
             ControlCommand::Recover => input.tap_programmatic(KeyCode::KeyR),
-            ControlCommand::Screenshot(path) => request_screenshot(&mut commands, path),
+            ControlCommand::Screenshot(path) => {
+                request_screenshot(&mut commands, path, &screenshot_target);
+            }
             ControlCommand::Status => {
                 if let Some(response) = response {
                     let status = if let Some((vehicle, position)) = vehicles.iter().next() {

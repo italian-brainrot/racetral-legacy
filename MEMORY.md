@@ -32,7 +32,12 @@
   readback and exits; `--chase` and `--screenshot-delay N` are also supported.
 - F2/F12 saves interactive screenshots.
 - `cargo run -- --control-socket /tmp/racetral.sock` enables local programmatic
-  control. See `CONTROL.md` and `tools/control.py`; no window focus is needed.
+  control. See `CONTROL.md` and `tools/control.py`; socket commands need no focus,
+  but ordinary launch still opens a window.
+- For tests that must never open a window, use
+  `env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --headless --control-socket /tmp/racetral.sock`.
+  Headless disables winit and the primary window, renders to an off-screen GPU
+  image, and supports the same driving, camera, status, screenshot, and quit commands.
 - Blender sources: `assets/blender/`; runtime models: `assets/models/`.
   Authoring and coordinate conventions are in `assets/blender/README.md`.
 
@@ -46,6 +51,12 @@
 - Live socket tests verified acceleration, steering, braking, status, screenshot,
   camera/recovery commands, and clean quit without synthetic window input.
   A final mound/ramp drive and GPU screenshot also passed after the suspension fix.
+- No-display headless runs (`DISPLAY` and `WAYLAND_DISPLAY` unset) verified both
+  automatic PNG capture and scripted throttle/steering, status, camera switching,
+  socket screenshot, and clean quit. The HUD and vehicle rendered correctly.
+- Xvfb windowed presentation was not a reliable fallback in this environment
+  (Vulkan reported no DRI3 support and the GL backend found no adapter). Use the
+  no-display `--headless` path for automated rendering tests.
 - In-engine first-person and three-quarter chase screenshots verified the
   Blender body, shared fixtures, shared wheels, and JSON paint overrides.
 

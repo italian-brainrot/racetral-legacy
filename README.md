@@ -31,7 +31,7 @@ is intended for inspecting the model and tuning the suspension.
 - Periodic heightfield terrain with ramps and solid rock colliders
 - Spring-damper visual body deformation and impact feedback
 - First-person and chase cameras, speed/gear HUD, and minimap
-- In-engine GPU screenshot capture, including unfocused automatic capture
+- In-engine GPU screenshot capture, including windowless `--headless` capture
 - Local Unix-socket programmatic driving, camera, screenshot, status, and quit
 
 No AI opponents or race modes are enabled yet. The vehicle and map JSON files in
@@ -39,8 +39,8 @@ No AI opponents or race modes are enabled yet. The vehicle and map JSON files in
 Vehicle meshes are authored in Blender; see `assets/blender/README.md` for the
 shared wheel/fixture libraries and export commands. Rebuild the supplied assets
 with `tools/build_blender_assets.sh`, or export a new body collection with
-`tools/export_blender_glb.sh`. See `CONTROL.md` for the focus-free socket
-protocol and screenshot CLI options.
+`tools/export_blender_glb.sh`. See `CONTROL.md` for the socket protocol,
+windowless headless test runs, and screenshot CLI options.
 
 ## Development
 
@@ -48,6 +48,9 @@ protocol and screenshot CLI options.
 cargo fmt
 cargo test
 cargo clippy --all-targets -- -D warnings
+# Windowless driving/screenshot smoke test (see CONTROL.md):
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --headless \
+  --chase --screenshot-delay 120 --screenshot-path /tmp/racetral.png
 tools/build_blender_assets.sh  # optional: rebuild Blender sources and GLBs
 ```
 

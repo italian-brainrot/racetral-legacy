@@ -1,5 +1,5 @@
 use avian3d::prelude::{Position, Rotation};
-use bevy::prelude::*;
+use bevy::{camera::RenderTarget, prelude::*, ui::IsDefaultUiCamera};
 
 use crate::{content::Content, graphics::hex_color, input::GameInput, vehicle::Vehicle};
 
@@ -13,9 +13,13 @@ pub enum CameraMode {
 #[derive(Component)]
 pub struct CameraRig;
 
-pub fn spawn_camera(commands: &mut Commands, content: &Content) {
+pub fn spawn_camera(commands: &mut Commands, content: &Content, target: RenderTarget) {
     commands.spawn((
         Camera3d::default(),
+        target,
+        // Image targets do not have a primary window for Bevy's default UI
+        // camera lookup. This also preserves the single-camera windowed setup.
+        IsDefaultUiCamera,
         CameraRig,
         DistanceFog {
             color: hex_color(&content.map.fog_color),

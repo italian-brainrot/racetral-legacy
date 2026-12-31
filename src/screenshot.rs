@@ -1,17 +1,38 @@
 use std::{env, fs, path::PathBuf};
 
 use bevy::{
+    asset::RenderAssetUsages,
+    camera::RenderTarget,
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::{
+        render_resource::TextureFormat,
+        view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    },
 };
 
 use crate::input::GameInput;
+
+/// The render target used by both the camera and screenshot requests.
+///
+/// Windowed mode uses the primary window. Headless mode replaces this with an
+/// off-screen image during startup, so no OS window is needed for either path.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct ScreenshotTarget(pub RenderTarget);
+
+/// Create the off-screen target used by `--headless`.
+pub fn create_headless_target(images: &mut Assets<Image>) -> RenderTarget {
+    let mut image = Image::new_target_texture(1280, 720, TextureFormat::Rgba8UnormSrgb, None);
+    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    let handle = images.add(image);
+    RenderTarget::Image(handle.into())
+}
 
 /// Screenshot capture is performed by Bevy's render-world GPU readback. It does
 /// not use xdotool, ffmpeg, or any window-manager capture API, and it does not
 /// require keyboard focus when requested through the command line.
 #[derive(Resource, Debug)]
 pub struct ScreenshotSettings {
+    pub headless: bool,
     pub output_dir: PathBuf,
     pub auto_output: Option<PathBuf>,
     pub auto_capture: bool,
@@ -26,6 +47,7 @@ pub struct ScreenshotSettings {
 impl Default for ScreenshotSettings {
     fn default() -> Self {
         Self {
+            headless: false,
             output_dir: PathBuf::from("screenshots"),
             auto_output: None,
             auto_capture: false,
@@ -45,6 +67,7 @@ impl ScreenshotSettings {
         let mut args = env::args().skip(1);
         while let Some(argument) = args.next() {
             match argument.as_str() {
+                "--headless" => settings.headless = true,
                 "--screenshot" => {
                     settings.auto_capture = true;
                     settings.exit_after_capture = true;
@@ -83,6 +106,7 @@ pub fn screenshot_controls(
     mut commands: Commands,
     keyboard: Res<GameInput>,
     mut settings: ResMut<ScreenshotSettings>,
+    target: Res<ScreenshotTarget>,
 ) {
     settings.frames = settings.frames.saturating_add(1);
     let manual = keyboard.just_pressed(KeyCode::F2) || keyboard.just_pressed(KeyCode::F12);
@@ -107,16 +131,16 @@ pub fn screenshot_controls(
             .output_dir
             .join(format!("racetral-{:04}.png", settings.counter))
     };
-    spawn_capture(&mut commands, path, automatic);
+    spawn_capture(&mut commands, path, automatic, target.0.clone());
 }
 
 /// Request a capture through the render world. This is also used by the local
 /// programmatic control channel, so it never depends on window focus.
-pub fn request_screenshot(commands: &mut Commands, path: PathBuf) {
-    spawn_capture(commands, path, false);
+pub fn request_screenshot(commands: &mut Commands, path: PathBuf, target: &ScreenshotTarget) {
+    spawn_capture(commands, path, false, target.0.clone());
 }
 
-fn spawn_capture(commands: &mut Commands, path: PathBuf, automatic: bool) {
+fn spawn_capture(commands: &mut Commands, path: PathBuf, automatic: bool, target: RenderTarget) {
     if let Some(parent) = path.parent()
         && let Err(error) = fs::create_dir_all(parent)
     {
@@ -127,7 +151,7 @@ fn spawn_capture(commands: &mut Commands, path: PathBuf, automatic: bool) {
         return;
     }
     info!("Capturing screenshot to {}", path.display());
-    let mut capture = commands.spawn(Screenshot::primary_window());
+    let mut capture = commands.spawn(Screenshot(target));
     capture.observe(save_to_disk(path));
     if automatic {
         capture.observe(exit_after_auto_capture);

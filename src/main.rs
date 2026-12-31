@@ -8,11 +8,17 @@ mod terrain;
 mod ui;
 mod vehicle;
 
+use std::time::Duration;
+
 use avian3d::prelude::*;
 use bevy::{
+    app::ScheduleRunnerPlugin,
+    camera::RenderTarget,
     gltf::{GltfPlugin, convert_coordinates::GltfConvertCoordinates},
     prelude::*,
     time::Fixed,
+    window::ExitCondition,
+    winit::WinitPlugin,
 };
 
 use camera::{CameraMode, spawn_camera, update_camera};
@@ -20,7 +26,9 @@ use content::Content;
 use control::{ControlSettings, apply_commands, setup_control};
 use graphics::{desert_texture, hex_color, rock_mesh};
 use input::GameInput;
-use screenshot::{ScreenshotSettings, screenshot_controls};
+use screenshot::{
+    ScreenshotSettings, ScreenshotTarget, create_headless_target, screenshot_controls,
+};
 use terrain::{build_terrain, height_at};
 use ui::{spawn_hud, update_hud};
 use vehicle::{
@@ -51,34 +59,54 @@ fn main() {
     } else {
         CameraMode::FirstPerson
     };
-    App::new()
-        .add_plugins((
-            DefaultPlugins
-                .set(AssetPlugin {
-                    file_path: asset_root(),
-                    ..default()
-                })
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: format!("Racetral — {}", content.map.name),
-                        resolution: (1280, 720).into(),
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(GltfPlugin {
-                    // Blender authors vehicles with -Y forward.  glTF's standard
-                    // +Z forward is rotated to Bevy's -Z forward at the scene
-                    // root, leaving node-local deformation spaces untouched.
-                    convert_coordinates: GltfConvertCoordinates {
-                        rotate_scene_entity: true,
-                        rotate_meshes: false,
-                    },
-                    ..default()
-                }),
-            PhysicsPlugins::default(),
-        ))
-        .insert_resource(content.clone())
+    let headless = screenshot_settings.headless;
+    let mut window_plugin = WindowPlugin {
+        primary_window: if headless {
+            None
+        } else {
+            Some(Window {
+                title: format!("Racetral — {}", content.map.name),
+                resolution: (1280, 720).into(),
+                ..default()
+            })
+        },
+        ..default()
+    };
+    if headless {
+        // Linux/winit does not reliably support spawning an unfocused window.
+        // Tests therefore use no window at all; the schedule runner and socket
+        // quit command own the application lifetime instead.
+        window_plugin.exit_condition = ExitCondition::DontExit;
+    }
+    let mut default_plugins = DefaultPlugins
+        .set(AssetPlugin {
+            file_path: asset_root(),
+            ..default()
+        })
+        .set(window_plugin)
+        .set(GltfPlugin {
+            // Blender authors vehicles with -Y forward.  glTF's standard
+            // +Z forward is rotated to Bevy's -Z forward at the scene
+            // root, leaving node-local deformation spaces untouched.
+            convert_coordinates: GltfConvertCoordinates {
+                rotate_scene_entity: true,
+                rotate_meshes: false,
+            },
+            ..default()
+        });
+    if headless {
+        default_plugins = default_plugins.disable::<WinitPlugin>();
+    }
+
+    let mut app = App::new();
+    app.add_plugins((default_plugins, PhysicsPlugins::default()));
+    if headless {
+        app.add_plugins(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        info!("Headless mode: rendering to an off-screen image");
+    }
+    app.insert_resource(content.clone())
         .insert_resource(ClearColor(hex_color(&content.map.sky_color)))
         .insert_resource(GlobalAmbientLight {
             color: hex_color(&content.map.sun_color),
@@ -87,6 +115,7 @@ fn main() {
         })
         .insert_resource(initial_camera)
         .insert_resource(screenshot_settings)
+        .insert_resource(ScreenshotTarget::default())
         .insert_resource(control_settings)
         .insert_resource(GameInput::default())
         .insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
@@ -132,7 +161,15 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     content: Res<Content>,
+    screenshot_settings: Res<ScreenshotSettings>,
 ) {
+    let render_target = if screenshot_settings.headless {
+        let target = create_headless_target(&mut images);
+        commands.insert_resource(ScreenshotTarget(target.clone()));
+        target
+    } else {
+        RenderTarget::default()
+    };
     let map = &content.map;
     let geometry = build_terrain(map);
     let terrain_material = materials.add(StandardMaterial {
@@ -194,7 +231,7 @@ fn setup(
         content.vehicle.clone(),
         spawn,
     );
-    spawn_camera(&mut commands, &content);
+    spawn_camera(&mut commands, &content, render_target);
     spawn_hud(&mut commands, &mut images, &content);
 }
 
