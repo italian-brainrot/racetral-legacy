@@ -9,6 +9,7 @@ mod model;
 mod previews;
 mod screenshot;
 mod softbody;
+mod suspension;
 mod terrain;
 mod ui;
 mod vehicle;
@@ -39,11 +40,12 @@ use screenshot::{
     ScreenshotSettings, ScreenshotTarget, create_headless_target, screenshot_controls,
 };
 use softbody::soft_body_physics;
+use suspension::{WheelBody, reset_wheel_bodies, update_suspension_visuals};
 use terrain::{build_terrain, height_at};
 use ui::{spawn_hud, update_hud};
 use vehicle::{
     FIXED_HZ, Vehicle, apply_impact_requests, apply_vehicle_paint, initialize_vehicle_visuals,
-    recover_vehicle, spawn_vehicle, update_wheel_visuals, vehicle_physics,
+    recover_vehicle, spawn_vehicle, vehicle_physics,
 };
 
 fn asset_root() -> String {
@@ -168,15 +170,18 @@ fn main() {
         .insert_resource(WorldActive(skip_menu))
         .insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
         .insert_resource(fast_forward.time_update_strategy())
-        .insert_resource(SubstepCount(2))
+        .insert_resource(SubstepCount(4))
         .add_observer(menu::handle_menu_activation)
         .add_systems(Startup, (setup, setup_control).chain())
         .add_systems(
             FixedPostUpdate,
             (
                 recover_vehicle.before(PhysicsSystems::StepSimulation),
-                vehicle_physics
+                reset_wheel_bodies
                     .after(recover_vehicle)
+                    .before(vehicle_physics),
+                vehicle_physics
+                    .after(reset_wheel_bodies)
                     .before(PhysicsSystems::StepSimulation),
                 apply_impact_requests
                     .after(vehicle_physics)
@@ -198,7 +203,7 @@ fn main() {
                 initialize_vehicle_visuals,
                 apply_vehicle_paint,
                 update_camera,
-                update_wheel_visuals,
+                update_suspension_visuals,
                 update_hud,
                 screenshot_controls,
                 exit_on_escape,
@@ -427,14 +432,34 @@ fn periodic_tile_offsets(size: f32) -> Vec<Vec2> {
 
 fn wrap_vehicles(
     content: Res<Content>,
-    mut vehicles: Query<(&mut Position, &mut Transform), With<Vehicle>>,
+    mut vehicles: Query<
+        (Entity, &mut Vehicle, &mut Position, &mut Transform),
+        (With<Vehicle>, Without<WheelBody>),
+    >,
+    mut wheels: Query<
+        (Entity, &WheelBody, &mut Position, &mut Transform),
+        (With<WheelBody>, Without<Vehicle>),
+    >,
 ) {
-    for (mut position, mut transform) in &mut vehicles {
+    for (entity, mut vehicle, mut position, mut transform) in &mut vehicles {
         let original = position.0;
         let wrapped = content.map.wrap_position(original);
-        if (wrapped.x - original.x).abs() > 0.001 || (wrapped.z - original.z).abs() > 0.001 {
+        let delta = wrapped - original;
+        if delta.x.abs() > 0.001 || delta.z.abs() > 0.001 {
+            // The previous narrow-phase manifolds still contain world-space
+            // points on the old side of the seam. Let vehicle_physics skip one
+            // force pass while Avian refreshes contacts and its island state.
+            vehicle.contacts_stale = true;
             position.0 = wrapped;
             transform.translation = wrapped;
+            // Wheel bodies are independent rigid bodies, so apply the same
+            // canonical-tile translation to keep every joint connected.
+            for (_, wheel, mut wheel_position, mut wheel_transform) in &mut wheels {
+                if wheel.vehicle == entity {
+                    wheel_position.0 += delta;
+                    wheel_transform.translation += delta;
+                }
+            }
         }
     }
 }
@@ -442,5 +467,60 @@ fn wrap_vehicles(
 fn exit_on_escape(keyboard: Res<GameInput>, mut exit: MessageWriter<AppExit>) {
     if keyboard.just_pressed(KeyCode::Escape) {
         exit.write(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrap_moves_jointed_bodies_together_and_invalidates_contacts() {
+        let catalog = ContentCatalog::load().unwrap();
+        let content = catalog.content("dune_rattler", "grid_map").unwrap();
+        let definition = content.vehicle.clone();
+        let mut app = App::new();
+        app.insert_resource(content);
+        app.add_systems(Update, wrap_vehicles);
+
+        let chassis_position = Vec3::new(161.0, 1.0, 0.0);
+        let chassis = app
+            .world_mut()
+            .spawn((
+                Vehicle::new_for_test(definition),
+                Position(chassis_position),
+                Transform::from_translation(chassis_position),
+            ))
+            .id();
+        let wheel_position = chassis_position + Vec3::new(0.5, -0.6, 0.0);
+        app.world_mut().spawn((
+            WheelBody {
+                vehicle: chassis,
+                index: 0,
+                collision_entity: Entity::PLACEHOLDER,
+            },
+            Position(wheel_position),
+            Transform::from_translation(wheel_position),
+        ));
+
+        app.update();
+
+        let expected_delta = Vec3::new(-320.0, 0.0, 0.0);
+        let chassis_position = app.world().get::<Position>(chassis).unwrap().0;
+        assert!(
+            (chassis_position - (Vec3::new(161.0, 1.0, 0.0) + expected_delta)).length() < 0.001
+        );
+        let chassis_transform = app.world().get::<Transform>(chassis).unwrap();
+        assert!((chassis_transform.translation - chassis_position).length() < 0.001);
+        assert!(app.world().get::<Vehicle>(chassis).unwrap().contacts_stale);
+
+        let mut wheels = app
+            .world_mut()
+            .query::<(&WheelBody, &Position, &Transform)>();
+        let (wheel, wheel_position, wheel_transform) = wheels.single(app.world()).unwrap();
+        assert_eq!(wheel.vehicle, chassis);
+        let expected_wheel = Vec3::new(161.5, 0.4, 0.0) + expected_delta;
+        assert!((wheel_position.0 - expected_wheel).length() < 0.001);
+        assert!((wheel_transform.translation - wheel_position.0).length() < 0.001);
     }
 }

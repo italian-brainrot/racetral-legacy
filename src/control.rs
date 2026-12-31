@@ -24,6 +24,7 @@ use crate::{
     menu::{self, FreeRoamSelection, MenuAction, MenuRequest, MenuState},
     previews::MenuPreviews,
     screenshot::{ScreenshotTarget, request_screenshot},
+    suspension::WheelBody,
     terrain::height_at,
     vehicle::Vehicle,
 };
@@ -79,6 +80,7 @@ enum ControlCommand {
     Camera(CameraCommand),
     Recover,
     Invert,
+    Roll { angle: f32, height: f32 },
     Teleport { x: f32, z: f32, yaw: f32 },
     Menu(MenuRequest),
     Screenshot(PathBuf),
@@ -221,6 +223,17 @@ fn parse_command(line: &str) -> Result<ControlCommand, String> {
         }
         "recover" | "flip" => Ok(ControlCommand::Recover),
         "invert" | "upside-down" => Ok(ControlCommand::Invert),
+        "roll" => {
+            let angle = parse_finite(parts.next(), "angle")?;
+            let height = match parts.next() {
+                Some(value) => parse_finite(Some(value), "height")?,
+                None => 2.5,
+            };
+            if parts.next().is_some() || height <= 0.0 {
+                return Err("roll expects an angle and optional positive height".into());
+            }
+            Ok(ControlCommand::Roll { angle, height })
+        }
         "teleport" => {
             let x = parse_finite(parts.next(), "x")?;
             let z = parse_finite(parts.next(), "z")?;
@@ -367,14 +380,18 @@ pub fn apply_commands(
     mut selection: ResMut<FreeRoamSelection>,
     previews: Res<MenuPreviews>,
     screenshot_target: Res<ScreenshotTarget>,
-    mut vehicles: Query<(
-        &mut Vehicle,
-        &mut Position,
-        &mut Rotation,
-        &mut LinearVelocity,
-        &mut AngularVelocity,
-        &mut Transform,
-    )>,
+    mut vehicles: Query<
+        (
+            &mut Vehicle,
+            &mut Position,
+            &mut Rotation,
+            &mut LinearVelocity,
+            &mut AngularVelocity,
+            &mut Transform,
+        ),
+        (With<Vehicle>, Without<WheelBody>),
+    >,
+    wheels: Query<(&WheelBody, &Position, &Rotation), (With<WheelBody>, Without<Vehicle>)>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(channel) = channel else {
@@ -421,8 +438,33 @@ pub fn apply_commands(
                 ) in &mut vehicles
                 {
                     vehicle.impact = None;
+                    vehicle.wheel_reset_pending = true;
                     rotation.0 *= Quat::from_rotation_x(std::f32::consts::PI);
                     position.0.y += 1.0;
+                    transform.translation = position.0;
+                    transform.rotation = rotation.0;
+                    linear.0 = Vec3::ZERO;
+                    angular.0 = Vec3::ZERO;
+                }
+            }
+            ControlCommand::Roll { angle, height } => {
+                // Place the chassis at a repeatable roll angle for suspension
+                // and sideways-impact regression tests.
+                for (
+                    mut vehicle,
+                    mut position,
+                    mut rotation,
+                    mut linear,
+                    mut angular,
+                    mut transform,
+                ) in &mut vehicles
+                {
+                    vehicle.impact = None;
+                    vehicle.wheel_reset_pending = true;
+                    vehicle.forward_speed = 0.0;
+                    vehicle.speed = 0.0;
+                    position.0.y = height_at(&content.map, position.0.x, position.0.z) + height;
+                    rotation.0 = Quat::from_rotation_z(angle);
                     transform.translation = position.0;
                     transform.rotation = rotation.0;
                     linear.0 = Vec3::ZERO;
@@ -443,6 +485,7 @@ pub fn apply_commands(
                 ) in &mut vehicles
                 {
                     vehicle.impact = None;
+                    vehicle.wheel_reset_pending = true;
                     vehicle.forward_speed = 0.0;
                     vehicle.speed = 0.0;
                     position.0 = Vec3::new(x, y, z);
@@ -468,9 +511,42 @@ pub fn apply_commands(
             }
             ControlCommand::Status => {
                 if let Some(response) = response {
-                    let status = if let Some((vehicle, position, ..)) = vehicles.iter_mut().next() {
+                    let status = if let Some((vehicle, position, rotation, ..)) =
+                        vehicles.iter_mut().next()
+                    {
+                        let lengths = vehicle
+                            .wheels
+                            .iter()
+                            .map(|wheel| {
+                                format!(
+                                    "{:.3}{}/L{:.0}/W{:.1}",
+                                    wheel.suspension_length,
+                                    if wheel.contact { "C" } else { "-" },
+                                    wheel.load,
+                                    wheel.omega
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        let wheel_positions = wheels
+                            .iter()
+                            .map(|(wheel, position, rotation)| {
+                                format!(
+                                    "{}:{:.2},{:.2},{:.2}/q{:.2},{:.2},{:.2},{:.2}",
+                                    wheel.index,
+                                    position.0.x,
+                                    position.0.y,
+                                    position.0.z,
+                                    rotation.0.x,
+                                    rotation.0.y,
+                                    rotation.0.z,
+                                    rotation.0.w
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",");
                         format!(
-                            "ok speed={:.2} x={:.2} y={:.2} z={:.2} gear={} screen={} vehicle={} track={}",
+                            "ok speed={:.2} x={:.2} y={:.2} z={:.2} gear={} screen={} vehicle={} track={} susp={} wheel_pos={} root_q={:.2},{:.2},{:.2},{:.2}",
                             vehicle.speed,
                             position.0.x,
                             position.0.y,
@@ -478,7 +554,13 @@ pub fn apply_commands(
                             if vehicle.reverse { "R" } else { "D" },
                             menu.screen.as_str(),
                             selection.vehicle_id,
-                            selection.track_id
+                            selection.track_id,
+                            lengths,
+                            wheel_positions,
+                            rotation.0.x,
+                            rotation.0.y,
+                            rotation.0.z,
+                            rotation.0.w
                         )
                     } else {
                         format!(
@@ -518,6 +600,12 @@ mod tests {
             parse_command("invert"),
             Ok(ControlCommand::Invert)
         ));
+        assert!(matches!(
+            parse_command("roll 1.4 3.0"),
+            Ok(ControlCommand::Roll { angle, height })
+                if (angle - 1.4).abs() < 0.0001 && (height - 3.0).abs() < 0.0001
+        ));
+        assert!(parse_command("roll nope").is_err());
         assert!(matches!(
             parse_command("teleport -24 -10 0.5"),
             Ok(ControlCommand::Teleport { x, z, yaw })

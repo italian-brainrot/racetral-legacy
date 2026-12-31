@@ -12,6 +12,8 @@
   "track_width": 1.86,
   "suspension_rest_length": 0.58,
   "suspension_travel": 0.24,
+  "suspension_type": "independent_double_wishbone",
+  "wheel_mass": 35.0,
   "spring_rate": 31000.0,
   "damper": 3400.0,
   "tire_friction": 1.28,
@@ -24,6 +26,12 @@
   "wheel_model": "models/shared/offroad_wheel.glb",
   "wheel_model_radius": 1.0,
   "wheel_model_width": 1.0,
+  "suspension_assets": {
+    "hub": "models/shared/suspension/hub.glb",
+    "link": "models/shared/suspension/link.glb",
+    "coilover": "models/shared/suspension/coilover.glb",
+    "axle": "models/shared/suspension/axle.glb"
+  },
   "collider_size": [1.72, 0.62, 3.55],
   "fixtures": [
     {

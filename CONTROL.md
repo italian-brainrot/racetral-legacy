@@ -156,9 +156,10 @@ ok screen=free_roam vehicle=dune_rattler track=red_dunes
 | `camera first|chase|toggle` | Set or toggle the camera |
 | `recover` | Flip the vehicle upright at its current position and reset soft bodies |
 | `invert` | Place the vehicle upside down for collision/recovery testing |
+| `roll ANGLE [HEIGHT]` | Place the chassis at a repeatable roll angle and height for sideways-suspension tests (default height `2.5`) |
 | `teleport X Z [YAW]` | Place the vehicle on the terrain at `[X, Z]`, facing `YAW` radians (default `0`) |
 | `screenshot [path]` | Capture the current render target asynchronously |
-| `status` | Return speed, position, gear, screen, vehicle, and track when available |
+| `status` | Return speed, position, gear, screen, vehicle, and track, plus suspension lengths/contact flags, loads, wheel spin, wheel transforms, and chassis rotation for physics regression tests |
 | `quit` | Exit the game |
 | `key NAME down|up|tap` | Send a raw supported gameplay key (`w`, `a`, `s`, `d`, `c`, `r`, `space`, `f2`, `f12`, arrows, `escape`) |
 

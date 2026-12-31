@@ -54,7 +54,8 @@ screenshot timing.
 
 - Main menu and guided free-roam vehicle/map preview grids with review
 - Data-driven content catalog with legacy single-content manifest support
-- Fixed-step rigid-body chassis with four raycast suspension struts
+- Fixed-step rigid-body chassis with four independent rigid-wheel suspension
+  corners, prismatic joints, modeled hubs, wishbones, coilovers, and half-shafts
 - Model-generated compound convex collision for body panels, roof, cage, and fixtures
 - Welded fixed-step mass-spring soft bodies with world collision and impact response
 - Wheel angular dynamics, tire slip, braking, reverse, and handbrake
@@ -64,7 +65,8 @@ screenshot timing.
   ramps, and small-map fog coverage
 - Data-driven dirt/asphalt surfaces with map grip multipliers and procedural
   desert or repeating asphalt-grid materials; Grid Map is completely flat
-- Model-derived inertia/center of mass and center-of-mass-correct point velocities
+- Model-derived inertia with a stable authored chassis reference and
+  center-of-mass-correct point velocities
 - First-person and chase cameras, speed/gear HUD, and minimap
 - In-engine GPU screenshot capture, including windowless `--headless` capture
 - Local Unix-socket programmatic menu, driving, camera, screenshot, status, and quit
@@ -73,8 +75,10 @@ No AI opponents or race modes are enabled yet. The vehicle and map JSON files in
 `assets/content/` are the first modding interface; see `assets/content/README.md`.
 Vehicle and static prop meshes are authored in Blender; see
 `assets/blender/README.md` for the shared wheel/fixture/rock libraries and export
-commands. Rebuild the supplied assets with `tools/build_blender_assets.sh`, or
-export a new collection with `tools/export_blender_glb.sh`. Map rock entries
+commands. The vehicle and suspension authoring/physics contract is in
+`docs/VEHICLES.md`. Rebuild the supplied assets with
+`tools/build_blender_assets.sh`, or export a new collection with
+`tools/export_blender_glb.sh`. Map rock entries
 reference those GLBs directly. See `CONTROL.md` for the socket protocol,
 windowless headless test runs, and screenshot CLI options.
 
@@ -98,9 +102,10 @@ tools/build_blender_assets.sh  # optional: rebuild Blender sources and GLBs
 
 Physics runs at 120 Hz. `--fast-forward` batches exact fixed steps and removes
 only the test runner's real-time sleep; it never increases the physics `dt`.
-The chassis uses Avian for collision and spatial queries;
-the tire and suspension model is implemented in `src/vehicle.rs` so it can be
-replaced or extended independently of rendering. Static map props use Avian's
+The chassis and independent wheel bodies use Avian for collision, joints, and
+spatial queries; the tire model is implemented in `src/vehicle.rs` and the
+articulated suspension assembly in `src/suspension.rs`, so they can be replaced
+or extended independently of rendering. Static map props use Avian's
 mesh hierarchy collider constructor so their imported triangles, rather than a
 convex hull or a hand-written primitive, define collision. `src/softbody.rs`
 integrates welded particle meshes in world space and writes their deformation back into

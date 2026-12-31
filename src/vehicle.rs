@@ -14,7 +14,7 @@ use crate::{
     graphics::{hex_color, material},
     input::GameInput,
     model::scene_handle,
-    softbody::vehicle_query_filter,
+    suspension::{WheelBody, spawn_wheel_assemblies},
 };
 
 pub use crate::softbody::{DeformableBody, DeformableVehiclePart, Impact};
@@ -22,8 +22,7 @@ pub use crate::softbody::{DeformableBody, DeformableVehiclePart, Impact};
 pub const FIXED_HZ: f64 = 120.0;
 const GRAVITY: f32 = 9.81;
 const WHEEL_INERTIA: f32 = 3.8;
-/// A ray-cast margin for triangle edges; never extra suspension travel.
-const SUSPENSION_RAY_MARGIN: f32 = 0.02;
+const MAX_TIRE_LOAD: f32 = 120_000.0;
 const MAX_SUSPENSION_VELOCITY: f32 = 40.0;
 
 #[derive(Component)]
@@ -40,9 +39,21 @@ pub struct Vehicle {
     pub forward_speed: f32,
     pub speed: f32,
     pub surface: Surface,
+    /// Set by teleport/inversion/recovery so the unparented wheel bodies are
+    /// transformed together with the chassis before the next physics step.
+    pub(crate) wheel_reset_pending: bool,
+    /// Contact manifolds are stored in world space. A wrap or wheel reset moves
+    /// the bodies without moving the previous step's manifolds, so tire forces
+    /// must wait for one narrow-phase refresh instead of using stale points.
+    pub(crate) contacts_stale: bool,
 }
 
 impl Vehicle {
+    #[cfg(test)]
+    pub(crate) fn new_for_test(definition: VehicleDefinition) -> Self {
+        Self::new(definition)
+    }
+
     fn new(definition: VehicleDefinition) -> Self {
         let wheels = std::array::from_fn(|_| WheelState {
             suspension_length: definition.suspension_rest_length,
@@ -61,6 +72,8 @@ impl Vehicle {
             forward_speed: 0.0,
             speed: 0.0,
             surface: Surface::Dirt,
+            wheel_reset_pending: false,
+            contacts_stale: false,
         }
     }
 }
@@ -76,66 +89,23 @@ pub struct WheelState {
     pub contact: bool,
     pub load: f32,
     pub steer: f32,
+    /// Relative extension velocity along the chassis suspension axis.
+    pub suspension_velocity: f32,
+    /// Most recent rigid-body contact frame, in world space.
+    pub contact_point: Vec3,
+    pub contact_normal: Vec3,
+    pub contact_normal_speed: f32,
 }
 
+/// A contact frame read from Avian's previous rigid-body step.  Keeping the
+/// contact point and normal with the wheel state lets the tire model use the
+/// real cylinder/terrain manifold instead of assuming a chassis-down ray hit.
 #[derive(Clone, Copy, Debug)]
-struct SuspensionSample {
-    length: f32,
-    compression: f32,
-    compression_velocity: f32,
-    normal_force: f32,
-}
-
-/// Convert a ray hit into a suspension sample. A ray beyond the wheel's
-/// actual reach is not a contact: the extra ray length must not turn a falling
-/// chassis into a damped glider.
-fn sample_suspension(
-    definition: &VehicleDefinition,
-    hit_distance: f32,
-    mount_velocity: Vec3,
-    ray_direction: Vec3,
+struct WheelContact {
+    point: Vec3,
     normal: Vec3,
-) -> Option<SuspensionSample> {
-    let max_length = definition.suspension_rest_length + definition.suspension_travel;
-    let max_hit_distance = max_length + definition.wheel_radius;
-    let ray_normal = normal.dot(ray_direction);
-    if !hit_distance.is_finite()
-        || hit_distance < 0.0
-        || hit_distance > max_hit_distance
-        || ray_normal >= -0.001
-    {
-        return None;
-    }
-
-    let length = (hit_distance - definition.wheel_radius).clamp(0.12, max_length);
-    let compression =
-        (definition.suspension_rest_length - length).clamp(0.0, definition.suspension_travel);
-    // For a static surface, the intersection point moves tangent to the
-    // surface. Projecting mount velocity onto the normal and ray gives the
-    // rate of suspension compression, including the terrain moving beneath
-    // the wheel. On a descending slope this can be extension even while the
-    // chassis itself is falling; treating -mount_velocity.y as compression
-    // would then apply a phantom upward damper force.
-    let compression_velocity = (mount_velocity.dot(normal) / ray_normal)
-        .clamp(-MAX_SUSPENSION_VELOCITY, MAX_SUSPENSION_VELOCITY);
-    let normal_force =
-        (definition.spring_rate * compression + definition.damper * compression_velocity).max(0.0);
-
-    Some(SuspensionSample {
-        length,
-        compression,
-        compression_velocity,
-        normal_force,
-    })
-}
-
-fn release_wheel(wheel: &mut WheelState, definition: &VehicleDefinition, dt: f32) {
-    wheel.contact = false;
-    wheel.load = 0.0;
-    wheel.compression = 0.0;
-    wheel.suspension_length = definition.suspension_rest_length + definition.suspension_travel;
-    wheel.angle += wheel.omega * dt;
-    wheel.omega *= (1.0 - dt * 0.35).max(0.0);
+    load: f32,
+    normal_speed: f32,
 }
 
 /// Build an orthonormal tire basis in the contact plane. Using the chassis
@@ -179,14 +149,6 @@ pub enum Surface {
     Dirt,
     Asphalt,
     Rock,
-}
-
-#[derive(Component)]
-pub struct WheelVisual {
-    pub vehicle: Entity,
-    pub index: usize,
-    pub mount: Vec3,
-    pub scale: Vec3,
 }
 
 /// Marks the root of a glTF body scene.  Only descendants of this root are
@@ -248,8 +210,11 @@ pub fn spawn_vehicle(
             // scenes load.  Model colliders replace it during initialization.
             Collider::cuboid(collider[0], collider[1], collider[2]),
             Mass(definition.mass),
-            // Preserve the authored mass, but derive inertia and center of
-            // mass from the generated compound shape as colliders arrive.
+            // Keep joint reference frames stable while asynchronous model
+            // colliders arrive. Inertia still comes from the generated compound;
+            // only the center-of-mass reference is fixed at the authored origin.
+            CenterOfMass::ZERO,
+            NoAutoCenterOfMass,
             GravityScale(0.0),
             LinearDamping(0.025),
             AngularDamping(0.12),
@@ -266,7 +231,7 @@ pub fn spawn_vehicle(
         ))
         .id();
     commands.entity(root).insert((
-        paint,
+        paint.clone(),
         FallbackCollider,
         VehicleCollision::default(),
         NoAutoMass,
@@ -301,40 +266,15 @@ pub fn spawn_vehicle(
         commands.entity(root).add_child(fixture_entity);
     }
 
-    let wheel_scale = Vec3::new(
-        definition.wheel_width / definition.wheel_model_width,
-        definition.wheel_radius / definition.wheel_model_radius,
-        definition.wheel_radius / definition.wheel_model_radius,
+    spawn_wheel_assemblies(
+        commands,
+        asset_server,
+        &definition,
+        root,
+        paint,
+        spawn_position,
+        Quat::IDENTITY,
     );
-    let mounts = definition.wheel_mounts();
-    let wheel_scene = scene_handle(asset_server, &definition.wheel_model);
-    commands.entity(root).with_children(|parent| {
-        for (index, mount) in mounts.into_iter().enumerate() {
-            parent
-                .spawn((
-                    WheelVisual {
-                        vehicle: root,
-                        index,
-                        mount,
-                        scale: wheel_scale,
-                    },
-                    Transform::from_translation(
-                        mount - Vec3::Y * definition.suspension_rest_length,
-                    )
-                    .with_scale(wheel_scale),
-                    GlobalTransform::default(),
-                    Visibility::Visible,
-                    InheritedVisibility::default(),
-                    Name::new(format!("Wheel {}", index + 1)),
-                ))
-                .with_children(|wheel| {
-                    wheel.spawn((
-                        WorldAssetRoot(wheel_scene.clone()),
-                        Name::new("Shared off-road wheel"),
-                    ));
-                });
-        }
-    });
 
     root
 }
@@ -623,16 +563,110 @@ pub fn apply_vehicle_paint(
     }
 }
 
-/// Apply driver input and the complete suspension/tire force model once per
-/// fixed physics tick. Avian remains responsible for integration and contacts.
+const DRIVING_CONTACT_ALIGNMENT: f32 = 0.35;
+
+fn is_driving_contact(normal: Vec3, chassis_up: Vec3) -> bool {
+    normal.dot(chassis_up) > DRIVING_CONTACT_ALIGNMENT
+}
+
+fn suspension_normal_load(
+    definition: &VehicleDefinition,
+    compression: f32,
+    extension_velocity: f32,
+) -> f32 {
+    (definition.spring_rate * compression - definition.damper * extension_velocity).max(0.0)
+}
+
+fn suspension_length_along_axis(
+    definition: &VehicleDefinition,
+    index: usize,
+    root_position: Vec3,
+    root_rotation: Quat,
+    wheel_position: Vec3,
+) -> f32 {
+    let mount = root_position + root_rotation * definition.wheel_mounts()[index];
+    let down = -(root_rotation * Vec3::Y);
+    (wheel_position - mount).dot(down)
+}
+
+/// Read the strongest real contact for one tire. Avian's manifold normal points
+/// from collider 1 to collider 2; flip it when the tire is collider 1 so it
+/// always points from the ground toward the tire. The center check also makes
+/// this robust to collider ordering changes in the broad phase.
+fn read_wheel_contact(
+    collisions: &Collisions,
+    wheel_collider: Entity,
+    wheel_entity: Entity,
+    chassis: Entity,
+    vehicle: Entity,
+    wheel_center: Vec3,
+    dt: f32,
+    wheel_markers: &Query<&WheelBody>,
+) -> Option<WheelContact> {
+    let mut best: Option<(f32, WheelContact)> = None;
+    let mut total_impulse = 0.0;
+    for pair in collisions.collisions_with(wheel_collider) {
+        // A wheel must not generate tire forces from its own chassis or from
+        // another part of the same wheel assembly.
+        if pair.body1 == Some(chassis) || pair.body2 == Some(chassis) {
+            continue;
+        }
+        let other_body = if pair.body1 == Some(wheel_entity) {
+            pair.body2
+        } else {
+            pair.body1
+        };
+        if other_body.is_some_and(|body| {
+            wheel_markers
+                .get(body)
+                .is_ok_and(|wheel| wheel.vehicle == vehicle)
+        }) {
+            continue;
+        }
+        total_impulse += pair.total_normal_impulse_magnitude();
+        for manifold in &pair.manifolds {
+            for point in &manifold.points {
+                let mut normal = manifold.normal;
+                if pair.collider1 == wheel_collider {
+                    normal = -normal;
+                }
+                let toward_center = wheel_center - point.point;
+                if normal.dot(toward_center) < 0.0 {
+                    normal = -normal;
+                }
+                let normal = normal.normalize_or(Vec3::Y);
+                let score = point.normal_impulse.max(0.0) + point.penetration.max(0.0) * 100.0;
+                if best.is_some_and(|(best_score, _)| score <= best_score) {
+                    continue;
+                }
+                best = Some((
+                    score,
+                    WheelContact {
+                        point: point.point,
+                        normal,
+                        load: 0.0,
+                        normal_speed: point.normal_speed,
+                    },
+                ));
+            }
+        }
+    }
+    let (_, mut contact) = best?;
+    contact.load = (total_impulse / dt.max(0.0001)).clamp(0.0, MAX_TIRE_LOAD);
+    Some(contact)
+}
+
+/// Apply driver input to the chassis and the complete tire model to the four
+/// independent wheel bodies once per fixed physics tick. Avian integrates the
+/// chassis, wheel bodies, contacts, and prismatic suspension joints.
 pub fn vehicle_physics(
-    mut vehicles: Query<(Entity, Forces, &mut Vehicle)>,
-    spatial_query: SpatialQuery,
-    children: Query<&Children>,
-    colliders: Query<(Entity, &ColliderOf)>,
+    mut vehicles: Query<(Entity, Forces, &mut Vehicle), (With<Vehicle>, Without<WheelBody>)>,
+    mut wheel_bodies: Query<(Entity, Forces, &WheelBody), (With<WheelBody>, Without<Vehicle>)>,
     keyboard: Res<GameInput>,
     time: Res<Time<Fixed>>,
     content: Res<Content>,
+    collisions: Collisions,
+    wheel_markers: Query<&WheelBody>,
 ) {
     let dt = time.delta_secs().clamp(0.001, 0.05);
     let throttle_axis = keyboard.throttle_axis();
@@ -642,14 +676,17 @@ pub fn vehicle_physics(
     let back_key = throttle_axis < 0.0;
     let handbrake = keyboard.handbrake_active();
 
+    // Chassis input and non-contact forces are prepared before touching any
+    // wheel body. The two Queries are disjoint by marker filters. Remember
+    // vehicles whose previous contact manifolds were invalidated by wrapping.
+    let mut stale_contact_vehicles = HashSet::new();
     for (entity, mut forces, mut vehicle) in &mut vehicles {
+        if vehicle.contacts_stale {
+            stale_contact_vehicles.insert(entity);
+        }
         let definition = vehicle.definition.clone();
-        let tire_friction = effective_tire_friction(&definition, &content.map);
-        let position = forces.position();
-        let rotation = forces.rotation();
         let linear_velocity = forces.linear_velocity();
-        let up = rotation * Vec3::Y;
-        let down = -up;
+        let rotation = forces.rotation();
         let forward = rotation * Vec3::NEG_Z;
         let forward_speed = linear_velocity.dot(forward);
         vehicle.forward_speed = forward_speed;
@@ -679,90 +716,129 @@ pub fn vehicle_physics(
         } else {
             0.0
         };
-        let steer_direction = steer_axis;
         let speed_steering =
             definition.steering_angle * (1.0 - 0.48 * (forward_speed.abs() / 38.0).clamp(0.0, 1.0));
-        let target_steering = steer_direction * speed_steering;
+        let target_steering = steer_axis * speed_steering;
         vehicle.steering += (target_steering - vehicle.steering) * (dt * 8.0).min(1.0);
 
         forces.apply_linear_acceleration(Vec3::NEG_Y * GRAVITY);
-        // Quadratic air drag limits high-speed running without sacrificing
-        // low-speed acceleration or directly setting the chassis velocity.
         if definition.aerodynamic_drag > 0.0 {
             forces.apply_force(aerodynamic_drag_force(
                 linear_velocity,
                 definition.aerodynamic_drag,
             ));
         }
-        let filter = vehicle_query_filter(entity, &children, &colliders);
-        let mut strongest_impact = 0.0_f32;
-        let mut strongest_impact_point = position;
-        let mut wheels = std::mem::take(&mut vehicle.wheels);
+    }
 
-        for (index, mount_local) in definition.wheel_mounts().into_iter().enumerate() {
-            let mount = position + rotation * mount_local;
-            let direction = down.normalize_or(Vec3::NEG_Y);
-            let ray_direction = Dir3::new(direction).unwrap_or(Dir3::NEG_Y);
-            let max_distance = definition.suspension_rest_length
-                + definition.suspension_travel
-                + definition.wheel_radius
-                + SUSPENSION_RAY_MARGIN;
-            let hit = spatial_query.cast_ray(mount, ray_direction, max_distance, false, &filter);
-            let wheel = &mut wheels[index];
-            wheel.steer = if index < 2 { vehicle.steering } else { 0.0 };
+    for (wheel_entity, wheel_forces, wheel_body) in &mut wheel_bodies {
+        let Ok((chassis_entity, mut chassis_forces, mut vehicle)) =
+            vehicles.get_mut(wheel_body.vehicle)
+        else {
+            continue;
+        };
+        let definition = vehicle.definition.clone();
+        let index = wheel_body.index;
+        let root_position = chassis_forces.position();
+        let root_rotation = chassis_forces.rotation();
+        let root_up = root_rotation * Vec3::Y;
+        let down = -root_up;
+        let mount = root_position + root_rotation * definition.wheel_mounts()[index];
+        let wheel_position = wheel_forces.position();
+        let length = suspension_length_along_axis(
+            &definition,
+            index,
+            root_position,
+            root_rotation,
+            wheel_position,
+        );
+        let mount_velocity = chassis_forces.velocity_at_point(mount);
+        let suspension_velocity = (wheel_forces.linear_velocity() - mount_velocity).dot(down);
+        let mut state = vehicle.wheels[index];
+        state.steer = if index < 2 { vehicle.steering } else { 0.0 };
+        state.suspension_length = if length.is_finite() {
+            length
+        } else {
+            definition.suspension_rest_length
+        };
+        state.suspension_velocity = if suspension_velocity.is_finite() {
+            suspension_velocity.clamp(-MAX_SUSPENSION_VELOCITY, MAX_SUSPENSION_VELOCITY)
+        } else {
+            0.0
+        };
+        state.compression = (definition.suspension_rest_length - state.suspension_length)
+            .clamp(0.0, definition.suspension_travel);
+        state.contact = false;
+        state.contact_point = wheel_position;
+        state.contact_normal = root_up;
+        state.contact_normal_speed = 0.0;
 
-            let Some(hit) = hit else {
-                release_wheel(wheel, &definition, dt);
-                continue;
-            };
-            let normal = hit.normal.normalize_or(Vec3::Y);
-            if normal.dot(up) < 0.15 {
-                release_wheel(wheel, &definition, dt);
-                continue;
+        let contact = if stale_contact_vehicles.contains(&wheel_body.vehicle) {
+            // `Collisions` still contains the previous narrow-phase result.
+            // Its points are on the old side of the periodic seam and must not
+            // be used as force application points after the bodies are moved.
+            None
+        } else {
+            read_wheel_contact(
+                &collisions,
+                wheel_body.collision_entity,
+                wheel_entity,
+                chassis_entity,
+                wheel_body.vehicle,
+                wheel_position,
+                dt,
+                &wheel_markers,
+            )
+        };
+        let tire_friction = effective_tire_friction(&definition, &content.map);
+        let mut omega = state.omega;
+
+        if let Some(contact) = contact {
+            state.contact = true;
+            let spring_load =
+                suspension_normal_load(&definition, state.compression, state.suspension_velocity);
+            // Contact impulses include joint and substep noise. For a normal
+            // suspension contact, the spring/damper load is the stable tire
+            // load; sideways impacts still use the measured contact impulse.
+            let target_load = if is_driving_contact(contact.normal, root_up) {
+                spring_load.max(contact.load * 0.10)
+            } else {
+                contact.load
             }
-            if normal.dot(up) < 0.72 {
+            .min(MAX_TIRE_LOAD);
+            let load_blend = (dt * 12.0).min(1.0);
+            state.load += (target_load - state.load) * load_blend;
+            let tire_load = if is_driving_contact(contact.normal, root_up) {
+                state.load
+            } else {
+                // A sidewall impact is a rigid tire/chassis collision, not a
+                // driven rolling contact. Do not inject engine or lateral slip
+                // force while the wheel is nearly perpendicular to the ground.
+                0.0
+            };
+            state.contact_point = contact.point;
+            state.contact_normal = contact.normal;
+            state.contact_normal_speed = contact.normal_speed;
+            if contact.normal.dot(root_up) < 0.72 {
                 vehicle.surface = Surface::Rock;
             }
 
-            let mount_velocity = forces.velocity_at_point(mount);
-            let Some(sample) =
-                sample_suspension(&definition, hit.distance, mount_velocity, direction, normal)
-            else {
-                release_wheel(wheel, &definition, dt);
-                continue;
-            };
-            let contact_point = mount + direction * hit.distance;
-            let suspension_length = sample.length;
-            let compression = sample.compression;
-            let compression_velocity = sample.compression_velocity;
-            let normal_force = sample.normal_force;
-            wheel.contact = true;
-            wheel.suspension_length = suspension_length;
-            wheel.compression = compression;
-            wheel.load = normal_force;
-            if normal_force > 0.0 {
-                forces.apply_force_at_point(up * normal_force, mount);
-            }
-
-            let (wheel_forward, wheel_right) = tire_basis(rotation, wheel.steer, normal);
-            let contact_velocity = forces.velocity_at_point(contact_point);
+            let (wheel_forward, wheel_right) =
+                tire_basis(root_rotation, state.steer, contact.normal);
+            let contact_velocity = wheel_forces.velocity_at_point(contact.point);
             let wheel_forward_speed = contact_velocity.dot(wheel_forward);
             let lateral_speed = contact_velocity.dot(wheel_right);
-            let rolling_speed = wheel.omega * definition.wheel_radius;
+            let rolling_speed = omega * definition.wheel_radius;
             let slip_ratio = (rolling_speed - wheel_forward_speed)
                 / (2.0 + wheel_forward_speed.abs() * 0.12).max(2.0);
-            let mut longitudinal =
-                (slip_ratio * 10.0).clamp(-1.0, 1.0) * tire_friction * normal_force;
+            let mut longitudinal = (slip_ratio * 10.0).clamp(-1.0, 1.0) * tire_friction * tire_load;
             let lateral_grip = if handbrake && index >= 2 { 0.32 } else { 1.0 };
             let mut lateral = (-lateral_speed / (2.0 + wheel_forward_speed.abs() * 0.10))
                 .clamp(-1.0, 1.0)
                 * 7.0
                 * tire_friction
-                * normal_force
+                * tire_load
                 * lateral_grip;
-            // Friction circle: combining full longitudinal and lateral slip
-            // cannot exceed the tire's available grip.
-            let max_grip = tire_friction * normal_force;
+            let max_grip = tire_friction * tire_load;
             let combined = (longitudinal * longitudinal + lateral * lateral).sqrt();
             if combined > max_grip && combined > 0.001 {
                 let scale = max_grip / combined;
@@ -770,20 +846,16 @@ pub fn vehicle_physics(
                 lateral *= scale;
             }
             let tire_force = wheel_forward * longitudinal + wheel_right * lateral;
-            if normal_force > 0.0 {
-                forces.apply_force_at_point(tire_force, contact_point);
-                // Rolling resistance is a force proportional to tire load,
-                // not a power-like term proportional to vehicle speed. Keeping
-                // it load-based lets the engine, rather than an ever-growing
-                // resistance force, determine the car's high-speed limit.
-                forces.apply_force_at_point(
+            if tire_load > 0.0 {
+                chassis_forces.apply_force_at_point(tire_force, contact.point);
+                chassis_forces.apply_force_at_point(
                     rolling_resistance_force(
                         wheel_forward,
                         wheel_forward_speed,
-                        normal_force,
+                        tire_load,
                         definition.rolling_resistance,
                     ),
-                    contact_point,
+                    contact.point,
                 );
             }
 
@@ -797,8 +869,7 @@ pub fn vehicle_physics(
             };
             let brake_torque =
                 vehicle.brake * 1250.0 + if handbrake && driven { 1900.0 } else { 0.0 };
-            let mut omega = wheel.omega
-                + (drive_torque - longitudinal * definition.wheel_radius) * dt / WHEEL_INERTIA;
+            omega += (drive_torque - longitudinal * definition.wheel_radius) * dt / WHEEL_INERTIA;
             if brake_torque > 0.0 {
                 let brake_delta = brake_torque * dt / WHEEL_INERTIA;
                 if omega.abs() <= brake_delta {
@@ -809,27 +880,37 @@ pub fn vehicle_physics(
             } else if vehicle.throttle == 0.0 {
                 omega *= (1.0 - dt * 1.8).max(0.0);
             }
-            wheel.omega = omega.clamp(-150.0, 150.0);
-            wheel.angle += wheel.omega * dt;
 
-            let impact_speed = compression_velocity.max(-linear_velocity.y);
-            if impact_speed > strongest_impact {
-                strongest_impact = impact_speed;
-                strongest_impact_point = contact_point;
+            // Contact normal speed is negative while approaching. Unlike the
+            // old vertical-only test, this also detects sideways tire impacts.
+            let impact_speed = (-contact.normal_speed).max(0.0);
+            if impact_speed > 5.0 && vehicle.impact_cooldown <= 0.0 {
+                let local_point = root_rotation.inverse() * (contact.point - root_position);
+                let local_direction = root_rotation.inverse() * (-contact.normal);
+                vehicle.impact = Some(Impact {
+                    local_point,
+                    local_direction,
+                    strength: ((impact_speed - 4.0) * 0.018).clamp(0.015, 0.16),
+                });
+                vehicle.impact_cooldown = 0.22;
+            }
+        } else {
+            state.load = 0.0;
+            if vehicle.throttle == 0.0 {
+                omega *= (1.0 - dt * 1.8).max(0.0);
             }
         }
 
-        vehicle.wheels = wheels;
-        if strongest_impact > 5.0 && vehicle.impact_cooldown <= 0.0 {
-            let local_point = rotation.inverse() * (strongest_impact_point - position);
-            let local_direction = rotation.inverse() * (-linear_velocity.normalize_or(Vec3::Y));
-            vehicle.impact = Some(Impact {
-                local_point,
-                local_direction,
-                strength: ((strongest_impact - 4.0) * 0.018).clamp(0.015, 0.16),
-            });
-            vehicle.impact_cooldown = 0.22;
-        }
+        state.omega = omega.clamp(-150.0, 150.0);
+        state.angle += state.omega * dt;
+        vehicle.wheels[index] = state;
+    }
+
+    // The following physics step refreshes contacts with the wrapped bodies.
+    // Clear the flag only after every wheel has had a chance to skip the old
+    // manifolds; clearing it per wheel would make later wheels unsafe.
+    for (_, _, mut vehicle) in &mut vehicles {
+        vehicle.contacts_stale = false;
     }
 }
 
@@ -838,23 +919,6 @@ fn effective_tire_friction(
     map: &crate::content::MapDefinition,
 ) -> f32 {
     definition.tire_friction * map.surface.grip_multiplier
-}
-
-pub fn update_wheel_visuals(
-    vehicles: Query<&Vehicle>,
-    mut wheels: Query<(&WheelVisual, &mut Transform)>,
-) {
-    for (wheel_visual, mut transform) in &mut wheels {
-        let Ok(vehicle) = vehicles.get(wheel_visual.vehicle) else {
-            continue;
-        };
-        let state = vehicle.wheels[wheel_visual.index];
-        transform.translation =
-            wheel_visual.mount - Vec3::Y * state.suspension_length.clamp(0.12, 2.0);
-        transform.rotation =
-            Quat::from_rotation_y(state.steer) * Quat::from_rotation_x(-state.angle);
-        transform.scale = wheel_visual.scale;
-    }
 }
 
 pub fn apply_impact_requests(
@@ -904,6 +968,7 @@ pub fn recover_vehicle(
         angular.0 = Vec3::ZERO;
         position.0.y += 0.65;
         vehicle.impact = None;
+        vehicle.wheel_reset_pending = true;
         let root = Transform::from_translation(position.0).with_rotation(rotation.0);
         for (mut body, part) in &mut bodies {
             if part.vehicle == entity {
@@ -926,95 +991,49 @@ mod tests {
         .vehicle
     }
 
-    fn grounded_sample(
-        definition: &VehicleDefinition,
-        hit_distance: f32,
-        mount_velocity: Vec3,
-        normal: Vec3,
-    ) -> SuspensionSample {
-        sample_suspension(
-            definition,
-            hit_distance,
-            mount_velocity,
-            Vec3::NEG_Y,
-            normal,
-        )
-        .expect("test ray should be within wheel reach")
-    }
-
     #[test]
-    fn suspension_rejects_ground_beyond_wheel_reach() {
+    fn suspension_limits_match_the_prismatic_joint_travel() {
         let definition = vehicle_definition();
-        let beyond_reach = definition.suspension_rest_length
-            + definition.suspension_travel
-            + definition.wheel_radius
-            + 0.01;
         assert!(
-            sample_suspension(
-                &definition,
-                beyond_reach,
-                Vec3::NEG_Y * 5.0,
-                Vec3::NEG_Y,
-                Vec3::Y,
-            )
-            .is_none()
+            (definition.minimum_suspension_length()
+                - (definition.suspension_rest_length - definition.suspension_travel))
+                .abs()
+                < 0.0001
         );
-    }
-
-    #[test]
-    fn suspension_extension_does_not_create_upward_damper_force() {
-        let definition = vehicle_definition();
-        let fully_extended_hit = definition.suspension_rest_length
-            + definition.suspension_travel
-            + definition.wheel_radius;
-        let sample = grounded_sample(&definition, fully_extended_hit, Vec3::Y * 2.0, Vec3::Y);
-        assert!(sample.compression_velocity < 0.0);
-        assert_eq!(sample.normal_force, 0.0);
-    }
-
-    #[test]
-    fn landing_on_flat_ground_uses_compression_for_damping() {
-        let definition = vehicle_definition();
-        let compressed_hit = definition.wheel_radius + definition.suspension_rest_length - 0.10;
-        let sample = grounded_sample(&definition, compressed_hit, Vec3::NEG_Y * 5.0, Vec3::Y);
-        assert!(sample.compression_velocity > 0.0);
-        assert!(sample.normal_force > definition.spring_rate * 0.10);
-    }
-
-    #[test]
-    fn descending_terrain_can_extend_a_falling_suspension() {
-        let definition = vehicle_definition();
-        let fully_extended_hit = definition.suspension_rest_length
-            + definition.suspension_travel
-            + definition.wheel_radius;
-        // Height increases with +Z, so driving towards -Z is downhill.
-        let normal = Vec3::new(0.0, 1.0, -0.2).normalize();
-        let sample = grounded_sample(
-            &definition,
-            fully_extended_hit,
-            Vec3::new(0.0, -1.0, -10.0),
-            normal,
+        assert!(
+            (definition.maximum_suspension_length()
+                - (definition.suspension_rest_length + definition.suspension_travel))
+                .abs()
+                < 0.0001
         );
-        assert!(sample.compression_velocity < 0.0);
-        assert_eq!(sample.normal_force, 0.0);
+        assert!(definition.minimum_suspension_length() > 0.0);
     }
 
     #[test]
-    fn ascending_terrain_compresses_a_falling_suspension() {
+    fn suspension_length_is_measured_on_a_sideways_chassis_axis() {
         let definition = vehicle_definition();
-        let fully_extended_hit = definition.suspension_rest_length
-            + definition.suspension_travel
-            + definition.wheel_radius;
-        // Height decreases with +Z, so driving towards -Z is uphill.
-        let normal = Vec3::new(0.0, 1.0, 0.2).normalize();
-        let sample = grounded_sample(
-            &definition,
-            fully_extended_hit,
-            Vec3::new(0.0, -1.0, -10.0),
-            normal,
-        );
-        assert!(sample.compression_velocity > 0.0);
-        assert!(sample.normal_force > 0.0);
+        let rotation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let root = Vec3::new(2.0, 3.0, -4.0);
+        let mount = definition.wheel_mounts()[0];
+        let center = root + rotation * (mount - Vec3::Y * 0.61);
+        let measured = suspension_length_along_axis(&definition, 0, root, rotation, center);
+        assert!((measured - 0.61).abs() < 0.0001);
+    }
+
+    #[test]
+    fn sidewall_contacts_are_not_driven_rolling_contacts() {
+        assert!(is_driving_contact(Vec3::Y, Vec3::Y));
+        assert!(!is_driving_contact(Vec3::X, Vec3::Y));
+        assert!(!is_driving_contact(Vec3::NEG_Y, Vec3::Y));
+    }
+
+    #[test]
+    fn suspension_normal_load_uses_compression_and_damping() {
+        let definition = vehicle_definition();
+        let loaded = suspension_normal_load(&definition, 0.10, 0.0);
+        assert!((loaded - definition.spring_rate * 0.10).abs() < 0.001);
+        assert!(suspension_normal_load(&definition, 0.10, -1.0) > loaded);
+        assert_eq!(suspension_normal_load(&definition, 0.0, 2.0), 0.0);
     }
 
     #[test]

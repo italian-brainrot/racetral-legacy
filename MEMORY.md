@@ -1,5 +1,41 @@
 # Racetral working memory
 
+## Suspension architecture (current)
+
+- `src/suspension.rs` spawns four independent dynamic wheel bodies. Each wheel
+  has a cylinder tire collider and an Avian XPBD prismatic joint to the chassis;
+  the joint allows translation only along the chassis-local down axis and has
+  spring/damper motor and bump/droop limits. `Cargo.toml` must keep Avian's
+  `xpbd_joints` feature enabled or these joints do not simulate.
+- The wheel meshes are separate from their physics bodies: the tire spins inside
+  a non-spinning hub, while steering rotates the tire/hub/collider visuals.
+  Blender hub, wishbone-link, coilover, and rear half-shaft GLBs are articulated
+  between their actual endpoints. The links are visuals, not duplicate colliders.
+- `src/vehicle.rs` reads the real wheel transforms and Avian contact manifolds.
+  Tire forces are applied to the chassis at measured contact points; aligned
+  rolling contacts use filtered spring/damper load, while near-sidewall contacts
+  are rigid impacts and do not inject driven traction. Wheel spin is integrated
+  explicitly rather than torquing the prismatic joint.
+- `src/content.rs` supports `suspension_type`, `wheel_mass`, optional
+  `wheel_mounts`, and optional `suspension_assets`, with validation and legacy
+  defaults. The current Dune Rattler uses `independent_double_wishbone` at all
+  four corners. A dependent/solid axle needs a different constraint model and
+  content contract; it must not be approximated by four independent joints.
+- Blender `tools/blender/build_assets.py` builds
+  `assets/blender/shared/suspension.blend` and the hub/link/coilover/axle GLBs,
+  and adds linked rest-pose suspension to the Dune Rattler preview.
+  `docs/VEHICLES.md` is the vehicle authoring and physics contract.
+- Teleport, inversion, recovery, and periodic wrapping move the chassis and all
+  four wheel bodies by the same delta. They also set `Vehicle.contacts_stale`:
+  contact manifolds are world-space, so the next tire-force pass skips them for
+  one fixed tick while Avian's narrow phase refreshes contacts. Avian's contact
+  status queue and island bookkeeping then handle the graph transition. Do not
+  manually remove `ContactGraph`/`ConstraintGraph` entries; doing so without the
+  corresponding island/status handling can panic.
+- The control socket has `roll ANGLE [HEIGHT]` for repeatable side-impact tests
+  and detailed `status` diagnostics for suspension lengths, contacts, loads,
+  wheel spin, wheel transforms, and chassis rotation.
+
 ## Menu and content catalog
 
 - Normal launches open a main menu with one **Free roam** button. Its guided
@@ -31,22 +67,22 @@
 
 ## Milestone 1
 
-- Bevy 0.20 + Avian 0.8, custom 120 Hz raycast vehicle physics.
-- Blender 5 `.blend` sources are the authoring format for vehicles and static
-  map props; Bevy loads binary glTF (`.glb`) through `bevy_gltf` and
-  `WorldAssetRoot`.
+- Bevy 0.20 + Avian 0.8, custom 120 Hz rigid-wheel vehicle physics with four
+  physics substeps. Blender 5 `.blend` sources are the authoring format for
+  vehicles and static map props; Bevy loads binary glTF (`.glb`) through
+  `bevy_gltf` and `WorldAssetRoot`.
 - `dune_rattler` has an angular open-cabin body, racing decals, linked shared
   fixtures, and a unit off-road wheel reused by all four driving wheels and
   the spare. Shared fixture collections are roll cage, light bar, and seat.
 - Vehicle JSON includes `model`, `wheel_model`, source wheel dimensions,
   `collider_size` (loading fallback only), and reusable `fixtures` with
-  position/rotation/scale. Drivetrain tuning is also data-driven:
+  position/rotation/scale. Drivetrain tuning is data-driven:
   `engine_torque`, `rolling_resistance`, and `aerodynamic_drag` (kg/m). The
   base Dune Rattler uses 1200 Nm, 0.012 rolling resistance, and 1.1 quadratic
   air drag for approximately 150 km/h on flat terrain.
-- Rolling resistance is a load-based force opposing the contact velocity in
-  both forward and reverse, with a small zero-speed dead zone. Air drag is
-  quadratic and opposes chassis velocity; neither directly sets vehicle speed.
+- Rolling resistance is a load-based force opposing contact velocity in both
+  forward and reverse, with a small zero-speed dead zone. Air drag is quadratic
+  and opposes chassis velocity; neither directly sets vehicle speed.
 - `shared/rocks.blend` contains four marked, flat-based rock collections;
   `models/shared/rocks/rock_*.glb` are their runtime exports. Map rock entries
   use `model`, `position`, `rotation`, and `scale`, not radius/height cylinders.
@@ -61,6 +97,7 @@
 - `src/softbody.rs` integrates world-space particles at 120 Hz with structural
   springs, chassis anchors, bounded deformation, impact response, and sphere
   collision casts. Rigid colliders remain the stable chassis collision proxy.
+  Spatial queries exclude chassis descendants and independent wheel colliders.
 - `Paint_Body` and `Paint_Accent` Blender materials are overridden by JSON
   colours. Deformable imported meshes are cloned per vehicle; rigid details can
   share the original mesh.
@@ -68,23 +105,17 @@
   chase view is available with C or `--chase`. The chase camera is centered
   behind a yaw-only heading, uses frame-rate-independent damped follow, keeps
   the world horizon upright during chassis rolls/flips, and wraps with the map.
-- Suspension rays count as grounded only within actual wheel reach (rest length
-  + travel + radius); the small triangle-edge ray margin never applies force.
-  Damper velocity is
-  projected from mount velocity onto the hit normal and ray, accounting for terrain
-  motion instead of treating chassis vertical velocity as compression. Tire forces
-  use a basis projected onto the hit surface. `vehicle_physics` uses `Time<Fixed>`.
-  Point velocities use Avian's center-of-mass frame; inertia and center of mass
-  are derived from the generated compound colliders while JSON mass is preserved.
-  Spatial queries exclude the complete vehicle hierarchy to avoid self-hits.
+- Point velocities use Avian's center-of-mass frame. The chassis keeps a fixed
+  authored center-of-mass reference for stable joint frames while inertia is
+  derived from generated compound colliders and JSON mass is preserved.
 - Periodic maps spawn a canonical terrain/prop tile plus eight neighbours.
   Terrain mesh, material, and trimesh collider handles are shared by the 3×3
   transforms; every rock GLB is also instanced with matching static collision.
-  The vehicle remains in canonical wrapped coordinates, while the chase camera
-  and soft bodies compensate for the wrap delta. Ramps evaluate neighbouring
-  periodic images and terrain grain uses integer wave frequencies so heights,
-  normals, and colours match at edges. `camera::fog_range` shortens fog only
-  when needed to keep the finite render set covering small-map views.
+  The chassis and wheel bodies remain in canonical wrapped coordinates, while
+  the chase camera and soft bodies compensate for the wrap delta. Ramps evaluate
+  neighbouring periodic images and terrain grain uses integer wave frequencies
+  so heights, normals, and colours match at edges. `camera::fog_range` shortens
+  fog only when needed to keep the finite render set covering small-map views.
 
 ## Tools
 
@@ -102,14 +133,13 @@
 - `cargo run -- --control-socket /tmp/racetral.sock` enables local programmatic
   control. See `CONTROL.md` and `tools/control.py`; socket commands need no focus,
   but ordinary launch still opens a window. Use `--skip-menu` for direct gameplay
-  automation or the `menu ...` commands to navigate the new menu.
+  automation or the `menu ...` commands to navigate the menu.
 - For gameplay tests that must never open a window, use
   `env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --headless --skip-menu --control-socket /tmp/racetral.sock`.
-  Omit `--skip-menu` to test the menu itself and use the `menu ...` socket
-  commands. Headless disables winit and the primary window, renders to an
-  off-screen GPU image, and supports the same driving, camera, status,
-  screenshot, and quit commands. `teleport X Z [YAW]` places the car on the terrain for repeatable
-  prop collision and screenshot tests.
+  Omit `--skip-menu` to test the menu itself. Headless disables winit and the
+  primary window, renders to an off-screen GPU image, and supports driving,
+  camera, status, screenshot, and quit commands. `teleport X Z [YAW]` places the
+  car on the terrain for repeatable prop collision and screenshot tests.
 - `--fast-forward` implies headless mode and removes the schedule runner's
   real-time sleep. It uses Bevy `TimeUpdateStrategy::FixedTimesteps(8)`: each
   rendered frame runs eight ordinary 120 Hz ticks, preserving the physics dt.
@@ -117,67 +147,31 @@
   frames. Parsing and an exact fixed-step batch regression are in
   `src/fast_forward.rs`.
 - Blender sources: `assets/blender/`; runtime models: `assets/models/`.
-  Authoring and coordinate conventions are in `assets/blender/README.md`.
+  Authoring and coordinate conventions are in `assets/blender/README.md` and
+  `docs/VEHICLES.md`.
 
 ## Validation
 
-- `cargo test` (47 tests), including menu button activation, grid flow,
-  generated previews, menu/catalog selection and legacy manifest checks,
-  backward-compatible surface presets, flat Grid Map heights/normals, asphalt
-  texture contrast, and map grip multipliers, base
-  vehicle/rock JSON and referenced asset checks, exact static
-  triangle-mesh collision selection, welded soft-body
-  construction, impact response, bounded/static settling,
-  suspension contact, slope-damper, landing, tire-basis, forward/reverse
-  rolling resistance, quadratic drag, periodic ramp/normal edge regressions,
-  small-map fog coverage, and chase-camera centering, roll, damping, and
-  map-wrap regressions.
-- `cargo clippy --all-targets -- -D warnings`.
-- Blender rebuild and generic export helper verified; linked library paths and
-  asset-marked collections checked by reopening the vehicle and rock `.blend`
-  files. Generic exports for all four rocks match the supplied GLB JSON and
-  exclude the preview scene.
-- Live socket tests verified acceleration, steering, braking, status, screenshot,
-  camera/recovery commands, and clean quit without synthetic window input.
-  Final drivetrain checks reached about 150.5 km/h and 100 km/h in about 10
-  seconds on a temporary flat map; the original dunes were restored afterward.
-  Initialization generated 111 model colliders and 35 soft bodies. An `invert`
-  socket test verified the upside-down roof rests on the terrain at y≈1.36 and
-  `recover` returns to the upright ride height y≈1.04; a long drive also crossed
-  the map seam without NaNs, and GPU captures passed after the center-of-mass
-  correction. The windshield is a thin solid pane with rigid collision.
-- Windowless seam validation drove from x=154 through +X wrapping to negative
-  x with sustained speed and grounded suspension. Chase and first-person GPU
-  captures showed continuous terrain on both sides; a temporary edge rock also
-  exercised copied static-prop collision and was removed afterward.
-- Grid Map socket validation selected `grid_map` through the guided menu,
-  drove at flat y≈1.04, displayed `ASPHALT` in the HUD, and wrapped from x=154
-  to negative x with continuous terrain. GPU captures verified the gray asphalt,
-  repeating light grid lines, first-person/chase views, minimap, and the Grid
-  Map menu thumbnail; both test processes exited cleanly.
-- No-display headless runs (`DISPLAY` and `WAYLAND_DISPLAY` unset) verified both
-  automatic PNG capture and scripted throttle/steering, status, camera switching,
-  socket screenshot, and clean quit. The HUD and vehicle rendered correctly.
-- Fast-forward socket validation drove about 122 m in two wall-clock seconds,
-  versus about 7.4 m in the equivalent normal-headless run, and exited cleanly.
-  The menu flow was also captured and exercised windowlessly: main menu,
-  vehicle preview grid, map preview grid, review, selected-world start,
-  gameplay HUD, Back navigation, and clean quit. Direct
-  `--skip-menu --fast-forward` driving was rechecked after the menu refactor.
-  Automatic fast-forward PNG capture also succeeded. The new Bevy scheduling
-  test verifies exact fixed-step batches and unchanged 120 Hz timestep.
-- Final guided-menu GPU captures verified the Blender vehicle thumbnail,
-  terrain-derived map thumbnail, review cards, and all Back transitions. A
-  final `--skip-menu` headless capture also passed after the menu refactor.
-- Xvfb windowed presentation was not a reliable fallback in this environment
+- `cargo test` passes 52 tests. Coverage includes menu/catalog flow, generated
+  previews, surface presets and flat-grid terrain, asset references and exact
+  static mesh collision, soft-body construction/impact/settling, suspension
+  limits/contact/load/tire basis, rolling resistance and drag, periodic terrain,
+  camera wrapping, and the ECS regression that wraps chassis and wheel bodies
+  together while invalidating stale contacts.
+- `cargo clippy --all-targets -- -D warnings` and `git diff --check` pass.
+  `tools/blender/build_assets.py` and `tools/control.py` also pass Python
+  compilation checks.
+- Windowless socket validation covered straight driving/steering, side roll,
+  inversion/recovery, teleport invalidation, and seam crossings in both directions
+  on Grid Map and Red Dunes. The jointed wheels remained attached and the car
+  continued driving after wrapping; fast-forward seam driving also passed.
+- Windowless guided-menu validation covered main menu -> vehicle grid -> map
+  grid -> review -> selected-world start. First-person, chase, side-roll, seam,
+  menu, and gameplay GPU captures were inspected; modeled hubs/links were
+  attached and terrain remained continuous across the seam.
+- Xvfb windowed presentation is not a reliable fallback in this environment
   (Vulkan reported no DRI3 support and the GL backend found no adapter). Use the
   no-display `--headless` path for automated rendering tests.
-- In-engine first-person and chase screenshots verified the Blender body,
-  shared fixtures, shared wheels, and JSON paint overrides. The revised chase
-  camera was also checked with automatic and scripted-driving headless captures.
-  A socket teleport/drive test placed the car beside `rock_a`, drove into it,
-  and stopped at the imported surface (z≈-14.58 with the rock at z=-18), with
-  the Blender rock visible in the GPU capture.
 
 ## Next physics/graphics work
 
@@ -185,5 +179,7 @@
   framing/impact response. Evaluate softer tire deformation and cross-panel
   soft-body constraints as vehicle content grows; current soft bodies are
   chassis-attached per imported body primitive.
-- Add general triangle-map features (overhangs/caves), AI, and game modes in
-  later milestones. Wheels should only detach after genuinely extreme impacts.
+- Add a dependent/solid-axle constraint model and content contract if a future
+  vehicle needs one. Add general triangle-map features (overhangs/caves), AI,
+  and game modes in later milestones. Wheels should only detach after genuinely
+  extreme impacts.

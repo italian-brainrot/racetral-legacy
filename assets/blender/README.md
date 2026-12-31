@@ -18,6 +18,7 @@ This rebuilds:
 
 - `shared/offroad_wheel.blend` and `models/shared/offroad_wheel.glb`
 - `shared/fixtures.blend` and the three fixture GLBs (the spare reuses the wheel GLB)
+- `shared/suspension.blend` and the hub, link, coilover, and axle GLBs
 - `vehicles/dune_rattler.blend` and `models/vehicles/dune_rattler.glb`
 - `shared/rocks.blend` and the four `models/shared/rocks/rock_*.glb` variants
 - `docs/renders/dune_rattler.png` and `docs/renders/rocks.png`
@@ -144,6 +145,25 @@ rock clefts, overhangs, and other concavities remain in the collision shape.
 Node transforms and the map instance's rotation/scale apply to both rendering
 and collision. Static props do not use a cylinder/box fallback; their colliders
 appear when the asynchronous GLB scene is ready.
+
+## Articulated suspension assets
+
+`shared/suspension.blend` contains `SuspensionHub`, `SuspensionLink`,
+`SuspensionCoilover`, and `SuspensionAxle`. The hub includes the upright, brake
+hardware, ball joints, and cap. The link is a unit rod along X; the coilover
+includes a modeled helical spring; the axle includes CV joints and boots. These
+are low-poly reusable parts, not a single rigid suspension assembly.
+
+The hub uses unit radius/width and axle X. Link, coilover, and axle assets use
+unit length along X. The game orients and stretches them between actual joint
+endpoints. The Dune Rattler source includes linked rest-pose instances in
+`Preview_Suspension`; that collection is excluded from the body GLB export.
+Suspension meshes are marked non-solid because the wheel cylinder and
+prismatic joints are the physical contract. Do not add duplicate colliders for
+decorative links.
+
+See `../../docs/VEHICLES.md` for the independent-suspension requirements,
+mount ordering, reset/wrap rules, and regression tests.
 
 ## Runtime material and JSON contract
 

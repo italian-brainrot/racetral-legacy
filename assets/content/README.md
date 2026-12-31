@@ -45,6 +45,19 @@ forces are SI units.
   vehicle, but an approximate fallback is useful while its assets load.
 - `body_color` and `accent_color` override Blender materials named
   `Paint_Body` and `Paint_Accent`.
+- `suspension_type` is `independent_double_wishbone` for the current four-
+  corner independent solver. `wheel_mass` is the mass of one unsprung wheel;
+  `mass` remains the chassis mass.
+- `suspension_rest_length` and `suspension_travel` define the actual joint
+  limits. Travel must be smaller than rest length so compressed length stays
+  positive. `spring_rate` and `damper` feed the implicit suspension motor.
+- `wheel_mounts` optionally supplies exactly four chassis-space mount positions
+  in front-left, front-right, rear-left, rear-right order. Legacy files derive
+  the layout from `track_width`, `wheelbase`, and mount height `-0.12`.
+- `suspension_assets` optionally overrides the shared `hub`, `link`,
+  `coilover`, and rear `axle` GLBs. If omitted, the shared independent
+  double-wishbone assets are used. See `../../docs/VEHICLES.md` for the complete
+  authoring and physics requirements.
 
 Model and fixture paths are relative to `assets/`, not to the JSON file. The
 editable Blender sources and the complete authoring/export workflow are

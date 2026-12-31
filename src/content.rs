@@ -152,6 +152,14 @@ fn validate_vehicle_assets(root: &Path, vehicle: &VehicleDefinition) -> Result<(
             .iter()
             .map(|fixture| ("fixture", &fixture.asset)),
     );
+    if let Some(suspension) = &vehicle.suspension_assets {
+        paths.push(("suspension hub", &suspension.hub));
+        paths.push(("suspension link", &suspension.link));
+        paths.push(("suspension coilover", &suspension.coilover));
+        if let Some(axle) = &suspension.axle {
+            paths.push(("suspension axle", axle));
+        }
+    }
     for (kind, path) in paths {
         validate_asset(assets_root, kind, path)?;
     }
@@ -232,8 +240,23 @@ pub struct VehicleDefinition {
     pub wheel_width: f32,
     pub wheelbase: f32,
     pub track_width: f32,
+    /// Optional explicit chassis-space wheel mounts, ordered front-left,
+    /// front-right, rear-left, rear-right. Legacy files derive these from
+    /// track_width, wheelbase, and the standard mount height.
+    #[serde(default, rename = "wheel_mounts")]
+    pub wheel_mount_positions: Option<Vec<[f32; 3]>>,
     pub suspension_rest_length: f32,
     pub suspension_travel: f32,
+    /// The suspension architecture used by the four wheel corners. The
+    /// current solver implements independent double wishbones; keeping this
+    /// in content prevents a dependent-axle model from being silently treated
+    /// as four unrelated raycast wheels.
+    #[serde(default)]
+    pub suspension_type: SuspensionType,
+    /// Mass of one unsprung wheel/tire assembly. The chassis `mass` remains
+    /// the authored chassis mass; wheel bodies have their own mass.
+    #[serde(default = "default_wheel_mass")]
+    pub wheel_mass: f32,
     pub spring_rate: f32,
     pub damper: f32,
     pub tire_friction: f32,
@@ -260,6 +283,21 @@ pub struct VehicleDefinition {
     pub collider_size: [f32; 3],
     #[serde(default)]
     pub fixtures: Vec<FixtureDefinition>,
+    /// Animated independent-suspension parts. Older vehicle files omit this
+    /// block and use Racetral's shared double-wishbone assets.
+    #[serde(default)]
+    pub suspension_assets: Option<SuspensionAssets>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct SuspensionAssets {
+    pub hub: PathBuf,
+    pub link: PathBuf,
+    pub coilover: PathBuf,
+    /// Rear independent suspensions use half-shafts; front-wheel-drive and
+    /// front-engine layouts can omit this asset.
+    #[serde(default)]
+    pub axle: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -276,6 +314,19 @@ pub struct FixtureDefinition {
 
 fn default_rolling_resistance() -> f32 {
     0.012
+}
+
+fn default_wheel_mass() -> f32 {
+    35.0
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SuspensionType {
+    /// Each corner has its own upper and lower wishbone and a coilover.
+    /// The wheel body translates on a chassis-local prismatic joint.
+    #[default]
+    IndependentDoubleWishbone,
 }
 
 fn default_wheel_model_radius() -> f32 {
@@ -304,6 +355,7 @@ impl VehicleDefinition {
             ("wheelbase", self.wheelbase),
             ("track width", self.track_width),
             ("suspension rest length", self.suspension_rest_length),
+            ("wheel mass", self.wheel_mass),
             ("spring rate", self.spring_rate),
             ("damper", self.damper),
             ("tire friction", self.tire_friction),
@@ -316,6 +368,12 @@ impl VehicleDefinition {
         if self.suspension_travel < 0.0 || !self.suspension_travel.is_finite() {
             return Err("vehicle suspension travel must be finite and non-negative".into());
         }
+        if self.suspension_travel >= self.suspension_rest_length {
+            return Err(
+                "vehicle suspension travel must be smaller than its rest length so the compressed length stays positive"
+                    .into(),
+            );
+        }
         for (name, value) in [
             ("rolling resistance", self.rolling_resistance),
             ("aerodynamic drag", self.aerodynamic_drag),
@@ -326,6 +384,14 @@ impl VehicleDefinition {
         }
         if self.spawn.iter().any(|v| !v.is_finite()) {
             return Err("vehicle spawn must be finite".into());
+        }
+        if let Some(mounts) = &self.wheel_mount_positions {
+            if mounts.len() != 4 {
+                return Err("vehicle wheel_mounts must contain exactly four positions".into());
+            }
+            if mounts.iter().flatten().any(|value| !value.is_finite()) {
+                return Err("vehicle wheel mounts must be finite".into());
+            }
         }
         for (name, value) in [
             ("wheel model radius", self.wheel_model_radius),
@@ -363,6 +429,13 @@ impl VehicleDefinition {
     }
 
     pub fn wheel_mounts(&self) -> [Vec3; 4] {
+        if let Some(positions) = &self.wheel_mount_positions {
+            let mut mounts = [Vec3::ZERO; 4];
+            for (mount, position) in mounts.iter_mut().zip(positions) {
+                *mount = Vec3::from_array(*position);
+            }
+            return mounts;
+        }
         let half_track = self.track_width * 0.5;
         let half_wheelbase = self.wheelbase * 0.5;
         // Local forward is -Z. Rear wheels are driven in this first vehicle.
@@ -372,6 +445,20 @@ impl VehicleDefinition {
             Vec3::new(-half_track, -0.12, half_wheelbase),
             Vec3::new(half_track, -0.12, half_wheelbase),
         ]
+    }
+
+    /// Wheel-center position at a given suspension length in chassis space.
+    /// Positive length extends the wheel down along the chassis' local -Y.
+    pub fn wheel_center(&self, index: usize, length: f32) -> Vec3 {
+        self.wheel_mounts()[index] - Vec3::Y * length
+    }
+
+    pub fn minimum_suspension_length(&self) -> f32 {
+        self.suspension_rest_length - self.suspension_travel
+    }
+
+    pub fn maximum_suspension_length(&self) -> f32 {
+        self.suspension_rest_length + self.suspension_travel
     }
 }
 
@@ -636,6 +723,33 @@ mod tests {
     }
 
     #[test]
+    fn legacy_vehicle_defaults_include_independent_suspension() {
+        let mut value: serde_json::Value =
+            serde_json::from_str(include_str!("../assets/content/vehicles/dune_rattler.json"))
+                .unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("suspension_type");
+        object.remove("wheel_mass");
+        object.remove("suspension_assets");
+        let legacy: VehicleDefinition = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            legacy.suspension_type,
+            SuspensionType::IndependentDoubleWishbone
+        );
+        assert_eq!(legacy.wheel_mass, 35.0);
+        assert!(legacy.suspension_assets.is_none());
+    }
+
+    #[test]
+    fn suspension_travel_cannot_invert_the_mechanical_limits() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/content");
+        let catalog = ContentCatalog::load_from(&root).unwrap();
+        let mut vehicle = catalog.vehicle("dune_rattler").unwrap().clone();
+        vehicle.suspension_travel = vehicle.suspension_rest_length;
+        assert!(vehicle.validate().is_err());
+    }
+
+    #[test]
     fn catalog_selects_content_by_id() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/content");
         let catalog = ContentCatalog::load_from(&root).unwrap();
@@ -662,6 +776,20 @@ mod tests {
                 .is_some_and(|path| { root.parent().unwrap().join(path).is_file() })
         );
         assert_eq!(content.vehicle.fixtures.len(), 5);
+        assert_eq!(
+            content.vehicle.suspension_type,
+            SuspensionType::IndependentDoubleWishbone
+        );
+        assert!(content.vehicle.wheel_mass > 0.0);
+        let suspension = content.vehicle.suspension_assets.as_ref().unwrap();
+        for path in [
+            &suspension.hub,
+            &suspension.link,
+            &suspension.coilover,
+            suspension.axle.as_ref().unwrap(),
+        ] {
+            assert!(root.parent().unwrap().join(path).is_file());
+        }
         assert!(content.vehicle.fixtures.iter().all(|fixture| {
             let path = root.parent().unwrap().join(&fixture.asset);
             path.is_file()

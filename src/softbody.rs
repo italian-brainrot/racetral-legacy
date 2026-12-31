@@ -11,8 +11,10 @@ use std::collections::{HashMap, HashSet};
 use avian3d::prelude::*;
 use bevy::{math::Affine3A, mesh::VertexAttributeValues, prelude::*, time::Fixed};
 
-/// Gravity is shared with the raycast vehicle so soft panels and the chassis
-/// fall at the same rate.
+use crate::suspension::WheelBody;
+
+/// Gravity is shared with the rigid-wheel vehicle so soft panels and the
+/// chassis fall at the same rate.
 pub const SOFT_BODY_GRAVITY: f32 = 9.81;
 const ANCHOR_STIFFNESS: f32 = 105.0;
 const ANCHOR_DAMPING: f32 = 15.0;
@@ -367,19 +369,26 @@ fn add_spring(
     }
 }
 
-/// Exclude every collider in the vehicle hierarchy from spatial queries.  In
-/// particular, suspension rays must not hit the newly generated fenders/roof.
+/// Exclude every collider in the vehicle hierarchy from spatial queries. This
+/// includes the independent wheel bodies, whose colliders are not chassis
+/// children; otherwise soft panels would collide with their own tires.
 pub fn vehicle_query_filter(
     vehicle: Entity,
     children: &Query<&Children>,
     colliders: &Query<(Entity, &ColliderOf)>,
+    wheel_bodies: &Query<(Entity, &WheelBody)>,
 ) -> SpatialQueryFilter {
     let mut excluded = HashSet::from([vehicle]);
     for descendant in children.iter_descendants(vehicle) {
         excluded.insert(descendant);
     }
+    let wheel_roots: HashSet<Entity> = wheel_bodies
+        .iter()
+        .filter(|(_, wheel)| wheel.vehicle == vehicle)
+        .map(|(entity, _)| entity)
+        .collect();
     for (entity, collider_of) in colliders.iter() {
-        if collider_of.body == vehicle {
+        if collider_of.body == vehicle || wheel_roots.contains(&collider_of.body) {
             excluded.insert(entity);
         }
     }
@@ -403,6 +412,7 @@ pub fn soft_body_physics(
     mut bodies: Query<(&mut DeformableBody, &Mesh3d, &DeformableVehiclePart)>,
     mut meshes: ResMut<Assets<Mesh>>,
     content: Res<crate::content::Content>,
+    wheel_bodies: Query<(Entity, &WheelBody)>,
 ) {
     let dt = time.delta_secs().clamp(0.001, 0.02);
     let particle_shape = Collider::sphere(PARTICLE_RADIUS);
@@ -433,7 +443,9 @@ pub fn soft_body_physics(
 
         let filter = filters
             .entry(part.vehicle)
-            .or_insert_with(|| vehicle_query_filter(part.vehicle, &children, &colliders))
+            .or_insert_with(|| {
+                vehicle_query_filter(part.vehicle, &children, &colliders, &wheel_bodies)
+            })
             .clone();
         for impact in std::mem::take(&mut body.pending_impacts) {
             body.apply_impact(impact, &root);

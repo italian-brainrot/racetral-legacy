@@ -40,6 +40,7 @@ for directory in (
     BLENDER / "shared",
     BLENDER / "vehicles",
     MODELS / "shared" / "fixtures",
+    MODELS / "shared" / "suspension",
     MODELS / "shared" / "rocks",
     MODELS / "vehicles",
     PREVIEWS / "vehicles",
@@ -614,6 +615,145 @@ def make_seat(target):
     return root
 
 
+def suspension_visual_flags(target):
+    """Suspension GLBs are articulated visuals, not chassis soft bodies.
+
+    The tire cylinder and prismatic joints are the physical suspension contract;
+    marking these parts non-solid also prevents accidental duplicate colliders
+    if a modder reuses one as a fixture.
+    """
+    for obj in target.all_objects:
+        if obj.type == "MESH":
+            physics_flags(obj, collision=False, soft_body=False)
+
+
+def make_suspension_hub(target):
+    """Unit hub carrier: axle X, radius/width 1 like the shared tire."""
+    root = empty("SuspensionHub_Root", target)
+    root["asset_type"] = "suspension_hub"
+    root["axle_axis"] = "X"
+    root["canonical_radius"] = 1.0
+    root["canonical_width"] = 1.0
+    cylinder("Hub_Carrier", 0.22, 1.04, (0.0, 0.0, 0.0), target, METAL, root,
+             rotation=(0.0, math.pi / 2.0, 0.0), vertices=12)
+    cylinder("Brake_Disc", 0.58, 0.065, (-0.16, 0.0, 0.0), target, STEEL, root,
+             rotation=(0.0, math.pi / 2.0, 0.0), vertices=24)
+    box("Hub_Upright", (0.22, 0.30, 0.92), (0.0, 0.20, 0.08), target, METAL, root, bevel=0.035)
+    for z in (-0.40, 0.40):
+        cylinder(f"Ball_Joint_{z}", 0.105, 0.28, (0.0, 0.20, z), target, STEEL, root,
+                 rotation=(0.0, math.pi / 2.0, 0.0), vertices=10)
+    box("Brake_Caliper", (0.18, 0.20, 0.30), (0.02, -0.48, 0.10), target,
+        PAINT_ACCENT, root, bevel=0.025)
+    cylinder("Hub_Cap", 0.13, 0.045, (0.54, 0.0, 0.0), target, PAINT_ACCENT, root,
+             rotation=(0.0, math.pi / 2.0, 0.0), vertices=12)
+    suspension_visual_flags(target)
+    return root
+
+
+def make_suspension_link(target):
+    """Unit low-poly wishbone rod along X, length 1 metre."""
+    root = empty("SuspensionLink_Root", target)
+    root["asset_type"] = "suspension_link"
+    root["axis"] = "X"
+    root["canonical_length"] = 1.0
+    cylinder("Wishbone_Rod", 0.055, 1.0, (0.0, 0.0, 0.0), target, METAL, root,
+             rotation=(0.0, math.pi / 2.0, 0.0), vertices=8)
+    for x in (-0.46, 0.46):
+        cylinder(f"Rod_End_{x}", 0.085, 0.12, (x, 0.0, 0.0), target, STEEL, root,
+                 rotation=(0.0, math.pi / 2.0, 0.0), vertices=8)
+    suspension_visual_flags(target)
+    return root
+
+
+def helix_tube(name, target, mat, parent, *, turns=6, steps=72, radius=0.085, wire=0.012):
+    """Make a low-poly tubular helical spring around the local X axis."""
+    points = []
+    for index in range(steps + 1):
+        t = index / steps
+        angle = TAU * turns * t
+        points.append(Vector((-0.42 + 0.84 * t,
+                              radius * math.cos(angle),
+                              radius * math.sin(angle))))
+    sides = 6
+    vertices = []
+    for index, point in enumerate(points):
+        tangent = (points[min(index + 1, steps)] - points[max(index - 1, 0)]).normalized()
+        radial = Vector((0.0, point.y, point.z)).normalized()
+        binormal = tangent.cross(radial).normalized()
+        for side in range(sides):
+            angle = TAU * side / sides
+            offset = radial * math.cos(angle) + binormal * math.sin(angle)
+            vertices.append(tuple(point + offset * wire))
+    faces = []
+    for index in range(steps):
+        for side in range(sides):
+            a = index * sides + side
+            b = index * sides + (side + 1) % sides
+            c = (index + 1) * sides + (side + 1) % sides
+            d = (index + 1) * sides + side
+            faces.append((a, b, c, d))
+    faces.append(tuple(reversed(range(sides))))
+    faces.append(tuple(steps * sides + side for side in range(sides)))
+    return mesh_object(name, vertices, faces, target, mat, parent)
+
+
+def make_coilover(target):
+    """Unit coilover along X with a real modeled spring and damper body."""
+    root = empty("Coilover_Root", target)
+    root["asset_type"] = "suspension_coilover"
+    root["axis"] = "X"
+    root["canonical_length"] = 1.0
+    cylinder("Damper_Shaft", 0.022, 1.0, (0.0, 0.0, 0.0), target, STEEL, root,
+             rotation=(0.0, math.pi / 2.0, 0.0), vertices=10)
+    cylinder("Damper_Body", 0.047, 0.66, (-0.08, 0.0, 0.0), target, METAL, root,
+             rotation=(0.0, math.pi / 2.0, 0.0), vertices=12)
+    helix_tube("Coil_Spring", target, PAINT_ACCENT, root)
+    for x in (-0.50, 0.50):
+        cylinder(f"Coilover_Eye_{x}", 0.10, 0.10, (x, 0.0, 0.0), target, METAL, root,
+                 rotation=(0.0, math.pi / 2.0, 0.0), vertices=10)
+    suspension_visual_flags(target)
+    return root
+
+
+def make_axle(target):
+    """Unit rear half-shaft with low-poly CV joints and rubber boots."""
+    root = empty("Axle_Root", target)
+    root["asset_type"] = "suspension_axle"
+    root["axis"] = "X"
+    root["canonical_length"] = 1.0
+    cylinder("Axle_Shaft", 0.040, 1.0, (0.0, 0.0, 0.0), target, STEEL, root,
+             rotation=(0.0, math.pi / 2.0, 0.0), vertices=10)
+    cylinder("Axle_Core", 0.065, 0.62, (0.0, 0.0, 0.0), target, METAL, root,
+             rotation=(0.0, math.pi / 2.0, 0.0), vertices=10)
+    for x in (-0.43, 0.43):
+        cylinder(f"CV_Joint_{x}", 0.11, 0.16, (x, 0.0, 0.0), target, METAL, root,
+                 rotation=(0.0, math.pi / 2.0, 0.0), vertices=10)
+        cylinder(f"CV_Boot_{x}", 0.085, 0.18, (x * 0.72, 0.0, 0.0), target, RUBBER, root,
+                 rotation=(0.0, math.pi / 2.0, 0.0), vertices=10)
+    suspension_visual_flags(target)
+    return root
+
+
+def build_suspension_library():
+    fresh_scene()
+    collections = {
+        "hub": collection("SuspensionHub"),
+        "link": collection("SuspensionLink"),
+        "coilover": collection("SuspensionCoilover"),
+        "axle": collection("SuspensionAxle"),
+    }
+    make_suspension_hub(collections["hub"])
+    make_suspension_link(collections["link"])
+    make_coilover(collections["coilover"])
+    make_axle(collections["axle"])
+    for name, target in collections.items():
+        mark_collection(target, f"Reusable articulated Racetral {name} suspension part.")
+    path = BLENDER / "shared" / "suspension.blend"
+    save_blend(path)
+    for name, target in collections.items():
+        export_collection(target, MODELS / "shared" / "suspension" / f"{name}.glb")
+
+
 def build_shared_libraries() -> None:
     fresh_scene()
     wheel_collection = collection("Wheel_Offroad")
@@ -646,6 +786,8 @@ def build_shared_libraries() -> None:
             target,
             MODELS / "shared" / "fixtures" / f"{fixture_files[target.name]}.glb",
         )
+
+    build_suspension_library()
 
 
 def append_collection(library: Path, name: str):
@@ -931,32 +1073,105 @@ def build_vehicle() -> None:
         source = append_collection(fixture_library, source_name)
         collection_instance(f"Fixture_{name}", source, fixtures_collection, location)
 
-    # Add the four driving wheels as linked preview instances too.  They are
-    # deliberately not part of Body: the game instances and animates the shared
-    # wheel GLB separately.
+    # Rest-pose linked suspension assembly for the editable vehicle file and
+    # modelling render. Runtime exports Body separately and instances these
+    # same shared GLBs at the four moving wheel corners.
+    suspension_library = BLENDER / "shared" / "suspension.blend"
+    suspension_sources = {
+        name: append_collection(suspension_library, collection_name)
+        for name, collection_name in (
+            ("hub", "SuspensionHub"),
+            ("link", "SuspensionLink"),
+            ("coilover", "SuspensionCoilover"),
+            ("axle", "SuspensionAxle"),
+        )
+    }
+    preview_suspension = collection("Preview_Suspension")
+
+    def game_point(point):
+        # Game (x, y, z) -> Blender (x, z, y): Blender -Y is game -Z.
+        return Vector((point[0], point[2], point[1]))
+
+    def preview_rod(name, source, start, end):
+        a = game_point(start)
+        b = game_point(end)
+        delta = b - a
+        obj = collection_instance(
+            name,
+            source,
+            preview_suspension,
+            (a + b) * 0.5,
+            (delta.length, 1.0, 1.0),
+        )
+        obj.rotation_mode = "QUATERNION"
+        obj.rotation_quaternion = Vector((1.0, 0.0, 0.0)).rotation_difference(delta.normalized())
+        return obj
+
+    half_track, half_wheelbase = 0.93, 1.325
+    rest_length = 0.58
+    for index, (x, z) in enumerate(
+        ((-half_track, -half_wheelbase), (half_track, -half_wheelbase),
+         (-half_track, half_wheelbase), (half_track, half_wheelbase))
+    ):
+        side = -1.0 if x < 0.0 else 1.0
+        axle_direction = -1.0 if index < 2 else 1.0
+        mount = Vector((x, -0.12, z))
+        center = mount + Vector((0.0, -rest_length, 0.0))
+        collection_instance(
+            f"PreviewHub_{index}", suspension_sources["hub"], preview_suspension,
+            game_point(center), (0.34, 0.43, 0.43),
+        )
+
+        def inner_mount(upper, front):
+            return Vector((
+                side * (half_track - 0.43),
+                0.22 if upper else -0.04,
+                z + (-0.24 if front else 0.24),
+            ))
+
+        def outer_mount(upper):
+            return center + Vector((-side * 0.10, 0.34 if upper else 0.10, 0.0))
+
+        for part, upper, front in (
+            ("UpperFront", True, True), ("UpperRear", True, False),
+            ("LowerFront", False, True), ("LowerRear", False, False),
+        ):
+            preview_rod(
+                f"Preview_{part}_{index}", suspension_sources["link"],
+                inner_mount(upper, front), outer_mount(upper),
+            )
+        coil_top = Vector((side * (half_track - 0.40), 0.46, z - axle_direction * 0.10))
+        coil_bottom = center + Vector((-side * 0.08, 0.20, 0.0))
+        preview_rod(
+            f"Preview_Coilover_{index}", suspension_sources["coilover"],
+            coil_top, coil_bottom,
+        )
+        if index >= 2:
+            preview_rod(
+                f"Preview_HalfShaft_{index}", suspension_sources["axle"],
+                Vector((0.0, -0.12, z)), center + Vector((-side * 0.12, 0.0, 0.0)),
+            )
+
+    # Add the four driving wheels as linked preview instances too. They are
+    # deliberately not part of Body: the game instances and animates the
+    # shared wheel GLB separately.
     wheel_library = BLENDER / "shared" / "offroad_wheel.blend"
     wheel_source = append_collection(wheel_library, "Wheel_Offroad")
-    # The spare is the same linked wheel asset as the driving wheels.  Its
+    # The spare is the same linked wheel asset as the driving wheels. Its
     # Blender transform becomes a fixture transform in the vehicle JSON.
     spare = collection_instance(
-        "Fixture_SpareWheel",
-        wheel_source,
-        fixtures_collection,
-        (0.0, 1.93, 0.35),
-        (0.28, 0.40, 0.40),
+        "Fixture_SpareWheel", wheel_source, fixtures_collection,
+        (0.0, 1.93, 0.35), (0.28, 0.40, 0.40),
     )
     spare.rotation_euler = (0.0, 0.0, math.pi / 2.0)
     preview_wheels = collection("Preview_Wheels")
-    half_track, half_wheelbase = 0.93, 1.325
-    for index, (x, y) in enumerate(
-        ((-half_track, -half_wheelbase), (half_track, -half_wheelbase), (-half_track, half_wheelbase), (half_track, half_wheelbase))
+    for index, (x, z) in enumerate(
+        ((-half_track, -half_wheelbase), (half_track, -half_wheelbase),
+         (-half_track, half_wheelbase), (half_track, half_wheelbase))
     ):
         collection_instance(
-            f"PreviewWheel_{index}",
-            wheel_source,
-            preview_wheels,
-            (-x, y, -0.64),
-            (0.34, 0.43, 0.43),
+            f"PreviewWheel_{index}", wheel_source, preview_wheels,
+            game_point((x, -0.12 - rest_length, z)), (0.34, 0.43, 0.43),
         )
 
     # A camera and softboxes make the .blend useful as a modelling file, not
