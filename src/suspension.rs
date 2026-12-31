@@ -10,7 +10,10 @@
 //! along local X and are stretched/oriented between their actual endpoints;
 //! hubs follow the wheel body while the tire mesh spins inside the hub.
 
-use avian3d::prelude::*;
+use avian3d::{
+    dynamics::solver::solver_body::{SolverBodies, SolverBodyIndex},
+    prelude::*,
+};
 use bevy::prelude::*;
 
 use crate::{
@@ -33,6 +36,10 @@ pub struct WheelBody {
     pub index: usize,
     pub collision_entity: Entity,
 }
+
+/// Marks the prismatic joints whose motors are suspension spring/dampers.
+#[derive(Component)]
+pub struct SuspensionJoint;
 
 /// The spinning tire mesh, separate from the non-spinning hub carrier.
 #[derive(Component, Clone, Copy, Debug)]
@@ -331,6 +338,7 @@ pub fn spawn_wheel_assemblies(
         commands.spawn((
             joint,
             JointCollisionDisabled,
+            SuspensionJoint,
             Name::new(format!("Independent suspension joint {}", index + 1)),
         ));
 
@@ -387,6 +395,78 @@ pub fn spawn_wheel_assemblies(
                 .id();
             commands.entity(vehicle).add_child(link);
         }
+    }
+}
+
+/// Return the motor target that makes Avian's linear-only prismatic velocity
+/// error equal to the error at the two mechanical anchors.
+///
+/// Avian 0.8 computes the prismatic motor velocity from the two centers of
+/// mass. At an off-center mount, the anchor velocity also contains
+/// `angular_velocity × radius`. Setting the target to the negative of that
+/// angular contribution makes the engine's velocity error the desired negative
+/// anchor-relative velocity without replacing its implicit spring/damper solve.
+fn suspension_motor_target(
+    rotation1: Quat,
+    angular1: Vec3,
+    com1: Vec3,
+    anchor1: Vec3,
+    rotation2: Quat,
+    angular2: Vec3,
+    com2: Vec3,
+    anchor2: Vec3,
+    basis1: Quat,
+    slider_axis: Vec3,
+) -> f32 {
+    let axis = rotation1 * basis1 * slider_axis;
+    let radius1 = rotation1 * (anchor1 - com1);
+    let radius2 = rotation2 * (anchor2 - com2);
+    let angular_relative_velocity = (angular2.cross(radius2) - angular1.cross(radius1)).dot(axis);
+    -angular_relative_velocity
+}
+
+/// Update the suspension motor compensation inside each solver substep. Avian
+/// keeps the authoritative velocities and rotation deltas in `SolverBodies`
+/// during the substep loop, so reading those values makes the compensation
+/// exact throughout the step instead of freezing it at the start of the fixed
+/// tick.
+pub fn update_suspension_motor_targets_substep(
+    mut joints: Query<(&mut PrismaticJoint, &SuspensionJoint)>,
+    bodies: Query<
+        (&Rotation, &ComputedCenterOfMass, &SolverBodyIndex),
+        Or<(With<Vehicle>, With<WheelBody>)>,
+    >,
+    solver_bodies: Res<SolverBodies>,
+) {
+    for (mut joint, _) in &mut joints {
+        let (Ok((rotation1, com1, index1)), Ok((rotation2, com2, index2))) =
+            (bodies.get(joint.body1), bodies.get(joint.body2))
+        else {
+            continue;
+        };
+        let (Some(body1), Some(body2)) = (solver_bodies.get(*index1), solver_bodies.get(*index2))
+        else {
+            continue;
+        };
+        let (Some(anchor1), Some(anchor2), Some(basis1)) = (
+            joint.local_anchor1(),
+            joint.local_anchor2(),
+            joint.local_basis1(),
+        ) else {
+            continue;
+        };
+        joint.motor.target_velocity = suspension_motor_target(
+            body1.delta_rotation * rotation1.0,
+            body1.angular_velocity,
+            com1.0,
+            anchor1,
+            body2.delta_rotation * rotation2.0,
+            body2.angular_velocity,
+            com2.0,
+            anchor2,
+            basis1,
+            joint.slider_axis,
+        );
     }
 }
 
@@ -517,6 +597,32 @@ pub fn reset_wheel_bodies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prismatic_motor_target_includes_anchor_rotation() {
+        let target = suspension_motor_target(
+            Quat::IDENTITY,
+            Vec3::X * 2.0,
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, -1.0),
+            Quat::IDENTITY,
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::Y,
+            Quat::IDENTITY,
+            Vec3::NEG_Y,
+        );
+        assert!((target + 2.0).abs() < 0.0001);
+
+        // Avian sees a linear relative velocity of 3. The true anchor-relative
+        // velocity is 5, so the compensated engine error must be -5.
+        let linear_relative_velocity = 3.0;
+        let angular_relative_velocity = 2.0;
+        let engine_error = target - linear_relative_velocity;
+        assert!(
+            (engine_error + linear_relative_velocity + angular_relative_velocity).abs() < 0.0001
+        );
+    }
 
     #[test]
     fn link_transform_connects_both_endpoints() {

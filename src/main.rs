@@ -40,8 +40,11 @@ use screenshot::{
     ScreenshotSettings, ScreenshotTarget, create_headless_target, screenshot_controls,
 };
 use softbody::soft_body_physics;
-use suspension::{WheelBody, reset_wheel_bodies, update_suspension_visuals};
-use terrain::{build_terrain, height_at};
+use suspension::{
+    WheelBody, reset_wheel_bodies, update_suspension_motor_targets_substep,
+    update_suspension_visuals,
+};
+use terrain::{build_terrain, height_at, terrain_collider};
 use ui::{spawn_hud, update_hud};
 use vehicle::{
     FIXED_HZ, Vehicle, apply_impact_requests, apply_vehicle_paint, initialize_vehicle_visuals,
@@ -187,6 +190,14 @@ fn main() {
                     .after(vehicle_physics)
                     .before(PhysicsSystems::StepSimulation),
             ),
+        )
+        .add_systems(
+            SubstepSchedule,
+            update_suspension_motor_targets_substep
+                .after(avian3d::dynamics::solver::schedule::SubstepSolverSystems::WarmStart)
+                .before(
+                    avian3d::dynamics::solver::schedule::SubstepSolverSystems::SolveConstraints,
+                ),
         )
         .add_systems(
             FixedPostUpdate,
@@ -335,7 +346,7 @@ fn spawn_world(
         },
         ..default()
     });
-    let terrain_collider = Collider::trimesh(geometry.vertices.clone(), geometry.indices.clone());
+    let terrain_collider = terrain_collider(&content.map, &geometry);
     let terrain_mesh = meshes.add(geometry.mesh);
     let tile_offsets = periodic_tile_offsets(map.size);
 

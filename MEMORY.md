@@ -12,10 +12,18 @@
   Blender hub, wishbone-link, coilover, and rear half-shaft GLBs are articulated
   between their actual endpoints. The links are visuals, not duplicate colliders.
 - `src/vehicle.rs` reads the real wheel transforms and Avian contact manifolds.
-  Tire forces are applied to the chassis at measured contact points; aligned
-  rolling contacts use filtered spring/damper load, while near-sidewall contacts
-  are rigid impacts and do not inject driven traction. Wheel spin is integrated
-  explicitly rather than torquing the prismatic joint.
+  Tire forces are applied to the chassis at the suspension mount, and slip is
+  evaluated at that same mount; this keeps the force and velocity frames
+  consistent with the orientation-constrained wheel carrier. Aligned rolling
+  contacts use filtered spring/damper load, while near-sidewall contacts are
+  rigid impacts and do not inject driven traction. Wheel spin uses an implicit
+  bisection solve of the longitudinal slip equation rather than explicit Euler
+  integration or torquing the prismatic joint.
+- Avian 0.8's prismatic motor uses only center-of-mass linear velocity. The
+  per-substep suspension motor-target system compensates for angular velocity
+  at the off-center joint anchors after warm starting and before constraint
+  solving. This is project-local math; do not patch the Cargo registry copy of
+  Avian.
 - `src/content.rs` supports `suspension_type`, `wheel_mass`, optional
   `wheel_mounts`, and optional `suspension_assets`, with validation and legacy
   defaults. The current Dune Rattler uses `independent_double_wishbone` at all
@@ -35,6 +43,17 @@
 - The control socket has `roll ANGLE [HEIGHT]` for repeatable side-impact tests
   and detailed `status` diagnostics for suspension lengths, contacts, loads,
   wheel spin, wheel transforms, and chassis rotation.
+
+## Terrain collision
+
+- Current height-only maps use a Parry heightfield collider built from the same
+  grid samples and triangulation as the render mesh, with
+  `HeightFieldFlags::FIX_INTERNAL_EDGES`. `Array2` is column-major, so the
+  heights are constructed by row/column indices rather than flattened from the
+  render buffer. The canonical tile and eight neighbours each use this collider.
+  A plain trimesh gives cylinder wheels inconsistent shared-edge contact
+  normals and can pump the suspension/yaw even with no tire input. True
+  overhang/cave maps need a separate arbitrary-triangle collision contract.
 
 ## Menu and content catalog
 
@@ -152,12 +171,14 @@
 
 ## Validation
 
-- `cargo test` passes 52 tests. Coverage includes menu/catalog flow, generated
-  previews, surface presets and flat-grid terrain, asset references and exact
-  static mesh collision, soft-body construction/impact/settling, suspension
-  limits/contact/load/tire basis, rolling resistance and drag, periodic terrain,
-  camera wrapping, and the ECS regression that wraps chassis and wheel bodies
-  together while invalidating stale contacts.
+- `cargo test` passes 56 tests. Coverage includes menu/catalog flow, generated
+  previews, surface presets and flat-grid terrain, heightfield heights and
+  internal-edge handling, asset references and exact static mesh collision,
+  soft-body construction/impact/settling, suspension limits/contact/load/tire
+  basis, implicit wheel-spin residuals and stability, prismatic anchor-motor
+  compensation, rolling resistance and drag, periodic terrain, camera wrapping,
+  and the ECS regression that wraps chassis and wheel bodies together while
+  invalidating stale contacts.
 - `cargo clippy --all-targets -- -D warnings` and `git diff --check` pass.
   `tools/blender/build_assets.py` and `tools/control.py` also pass Python
   compilation checks.
@@ -165,6 +186,9 @@
   inversion/recovery, teleport invalidation, and seam crossings in both directions
   on Grid Map and Red Dunes. The jointed wheels remained attached and the car
   continued driving after wrapping; fast-forward seam driving also passed.
+  Grid Map straight driving remains centered through high-speed wraps with the
+  heightfield collision shape; Red Dunes ramps and rough terrain were exercised
+  with the per-substep motor compensation.
 - Windowless guided-menu validation covered main menu -> vehicle grid -> map
   grid -> review -> selected-world start. First-person, chase, side-roll, seam,
   menu, and gameplay GPU captures were inspected; modeled hubs/links were

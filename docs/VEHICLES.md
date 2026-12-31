@@ -156,10 +156,14 @@ future physics objects:
    slip force merely because a sidewall touches the ground. Aligned contacts
    use the spring/damper load with a small contact-impulse contribution;
    sideways impact load is filtered separately.
-5. **Do not torque a joint-constrained wheel with contact-patch tire force.**
-   Wheel spin is integrated explicitly. Tire force is applied to the chassis
-   at the measured contact point so the prismatic joint does not fight an
-   artificial wheel-roll torque.
+5. **Keep wheel spin and tire-force frames consistent.** Wheel spin is solved
+   implicitly against the longitudinal slip force; explicit Euler integration
+   of this stiff force oscillates at normal loads. The prismatic joint constrains
+   the wheel carrier's orientation, so the sprung-mass tire force is applied to
+   the chassis at the suspension mount and slip is evaluated at that same
+   mount. The contact-patch torque is represented by the wheel-spin equation.
+   Do not mix a mount force with a contact-patch velocity (or vice versa): that
+   creates a second torque path and pumps pitch/yaw through the joint.
 6. **Keep reference frames stable during asynchronous loading.** Model
    colliders arrive after spawn. The chassis uses a fixed authored center-of-
    mass reference so joint frames do not move underneath themselves; inertia
@@ -186,6 +190,15 @@ future physics objects:
 A dependent/solid-axle suspension needs a different joint/constraint model and
 its own content contract. It must not be silently approximated by four
 independent prismatic joints.
+
+Height-only maps use a Parry heightfield collision shape with
+`FIX_INTERNAL_EDGES`, matching the render grid's heights and triangulation.
+This is not just a flat-map optimization: shared triangle edges otherwise give
+cylinder wheels inconsistent contact normals, which can pump the suspension and
+yaw the vehicle even with no driver input. Do not replace this with a plain
+trimesh for height-only terrain. Maps with true overhangs or caves need a
+separate arbitrary-triangle collision contract rather than being silently
+flattened into a heightfield.
 
 ## 5. Shared Blender suspension library
 
@@ -275,6 +288,8 @@ Common failure signatures and their causes:
 | --- | --- |
 | Wheels fall independently / chassis sinks | `xpbd_joints` missing; joints not created; nested rigid bodies. |
 | Roll oscillation or wrong leverage | Chassis joint anchor at wheel center instead of mount; unstable force-based motor. |
+| Bouncing/yaw on a height-only map | Plain trimesh terrain instead of the heightfield with `FIX_INTERNAL_EDGES`; shared-edge contact normals are inconsistent. |
+| Wheel spin oscillates at rest or under load | Explicit Euler slip integration; use the implicit wheel-spin solve. |
 | Wheel snaps on sideways contact | Visual offset/ray clamp instead of joint state; radius subtracted along chassis axis. |
 | Car spins or launches on impact | Traction applied to sidewall contacts; raw contact impulse used as grip load without filtering. |
 | Wheels lag after teleport/recovery/seam | Unparented wheel bodies not reset/wrapped with chassis, or stale contact manifolds used for one force pass. |

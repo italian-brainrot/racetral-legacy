@@ -1,12 +1,21 @@
 use std::f32::consts::TAU;
 
+use avian3d::{
+    parry::{
+        math::Vector as ParryVector,
+        shape::{HeightField, HeightFieldFlags, SharedShape},
+        utils::Array2,
+    },
+    prelude::Collider,
+};
 use bevy::{asset::RenderAssetUsages, prelude::*, render::render_resource::PrimitiveTopology};
 
 use crate::content::{MapDefinition, RampDefinition, TerrainTexture};
 
 /// Height is deliberately analytic as well as meshed. It is useful for spawn
-/// placement, minimaps, and content tools; collision itself uses the mesh so
-/// future maps can replace this with arbitrary triangle geometry.
+/// placement, minimaps, and content tools. Current height-only maps use the
+/// same samples for rendering and a heightfield collision shape; arbitrary
+/// overhang/cave geometry will need a separate triangle-mesh collision contract.
 pub fn height_at(map: &MapDefinition, x: f32, z: f32) -> f32 {
     let x = map.wrap_x(x);
     let z = map.wrap_z(z);
@@ -103,6 +112,33 @@ pub struct TerrainGeometry {
     pub mesh: Mesh,
     pub vertices: Vec<Vec3>,
     pub indices: Vec<[u32; 3]>,
+}
+
+/// Build the collision shape for the analytic heightfield terrain.
+///
+/// A triangle mesh and a heightfield contain the same heights and triangulation,
+/// but Parry's heightfield contact path can account for adjacent triangle
+/// normals. `FIX_INTERNAL_EDGES` is important on flat or gently varying grids:
+/// without it, a wheel can receive different contact normals on the two sides
+/// of a shared triangle edge, which pumps the suspension and can yaw the car.
+/// Keeping this as a heightfield also avoids treating a height-only map as an
+/// arbitrary hollow triangle soup.
+pub fn terrain_collider(map: &MapDefinition, geometry: &TerrainGeometry) -> Collider {
+    let resolution = map.grid_resolution as usize;
+    let row_length = resolution + 1;
+    debug_assert_eq!(geometry.vertices.len(), row_length * row_length);
+    debug_assert_eq!(geometry.indices.len(), resolution * resolution * 2);
+    // Parry's Array2 is column-major. Build it by indices rather than
+    // flattening the render mesh's row-major vertex buffer.
+    let heights = Array2::from_fn(row_length, row_length, |row, column| {
+        geometry.vertices[row * row_length + column].y
+    });
+    let field = HeightField::with_flags(
+        heights,
+        ParryVector::new(map.size, 1.0, map.size),
+        HeightFieldFlags::FIX_INTERNAL_EDGES,
+    );
+    Collider::from(SharedShape::new(field))
 }
 
 pub fn build_terrain(map: &MapDefinition) -> TerrainGeometry {
@@ -212,6 +248,34 @@ mod tests {
             surface: crate::content::SurfaceDefinition::default(),
             ramps: vec![],
             rocks: vec![],
+        }
+    }
+
+    #[test]
+    fn heightfield_collision_preserves_render_heights_and_edge_handling() {
+        let map = test_map();
+        let geometry = build_terrain(&map);
+        let collider = terrain_collider(&map, &geometry);
+        let field = collider.shape().as_heightfield().unwrap();
+        assert!(field.flags().contains(HeightFieldFlags::FIX_INTERNAL_EDGES));
+
+        let row = 7;
+        let column = 11;
+        let step = map.size / map.grid_resolution as f32;
+        let half = map.size * 0.5;
+        let x0 = -half + column as f32 * step;
+        let x1 = x0 + step;
+        let z0 = -half + row as f32 * step;
+        let z1 = z0 + step;
+        let triangle = field.triangles_at(row, column).0.unwrap();
+        for (point, x, z) in [
+            (triangle.a, x0, z0),
+            (triangle.b, x0, z1),
+            (triangle.c, x1, z0),
+        ] {
+            assert!((point.x - x).abs() < 0.0001);
+            assert!((point.z - z).abs() < 0.0001);
+            assert!((point.y - height_at(&map, x, z)).abs() < 0.0001);
         }
     }
 

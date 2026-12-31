@@ -144,6 +144,97 @@ fn aerodynamic_drag_force(velocity: Vec3, coefficient: f32) -> Vec3 {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct TireSlipForces {
+    longitudinal: f32,
+    lateral: f32,
+}
+
+/// Evaluate the tire forces at a candidate wheel speed. Keeping this in one
+/// function is important: the implicit spin solve and the force applied to the
+/// chassis must use exactly the same friction-circle state.
+fn tire_slip_forces(
+    omega: f32,
+    wheel_forward_speed: f32,
+    lateral_speed: f32,
+    wheel_radius: f32,
+    tire_friction: f32,
+    tire_load: f32,
+    lateral_grip: f32,
+) -> TireSlipForces {
+    let rolling_speed = omega * wheel_radius;
+    let slip_ratio =
+        (rolling_speed - wheel_forward_speed) / (2.0 + wheel_forward_speed.abs() * 0.12).max(2.0);
+    let mut longitudinal = (slip_ratio * 10.0).clamp(-1.0, 1.0) * tire_friction * tire_load;
+    let mut lateral = (-lateral_speed / (2.0 + wheel_forward_speed.abs() * 0.10)).clamp(-1.0, 1.0)
+        * 7.0
+        * tire_friction
+        * tire_load
+        * lateral_grip;
+    let max_grip = tire_friction * tire_load;
+    let combined = (longitudinal * longitudinal + lateral * lateral).sqrt();
+    if combined > max_grip && combined > 0.001 {
+        let scale = max_grip / combined;
+        longitudinal *= scale;
+        lateral *= scale;
+    }
+    TireSlipForces {
+        longitudinal,
+        lateral,
+    }
+}
+
+/// Integrate wheel spin implicitly over one fixed tick.
+///
+/// The longitudinal slip force is a stiff, monotonic function of wheel speed.
+/// Explicit Euler makes the update alternate and grow at normal tire loads:
+/// its discrete feedback factor can be much larger than one in magnitude.
+/// Solve `omega_new = omega + (drive - F_long(omega_new) * radius) * dt / I`
+/// instead. The friction circle keeps F_long bounded, so the drive torque and
+/// that bound provide a bracket for a bisection solve. This is both stable at
+/// high load and independent of an arbitrary wheel-inertia or slip-gain tweak.
+fn integrate_wheel_spin(
+    omega: f32,
+    wheel_forward_speed: f32,
+    lateral_speed: f32,
+    wheel_radius: f32,
+    tire_friction: f32,
+    tire_load: f32,
+    lateral_grip: f32,
+    drive_torque: f32,
+    dt: f32,
+) -> f32 {
+    let max_grip = (tire_friction * tire_load).max(0.0);
+    let dt_over_inertia = dt / WHEEL_INERTIA;
+    let mut lower = omega + (drive_torque - max_grip * wheel_radius) * dt_over_inertia;
+    let mut upper = omega + (drive_torque + max_grip * wheel_radius) * dt_over_inertia;
+    let residual = |candidate: f32| {
+        let forces = tire_slip_forces(
+            candidate,
+            wheel_forward_speed,
+            lateral_speed,
+            wheel_radius,
+            tire_friction,
+            tire_load,
+            lateral_grip,
+        );
+        candidate - omega - (drive_torque - forces.longitudinal * wheel_radius) * dt_over_inertia
+    };
+
+    // The residual is monotonic because longitudinal force increases with
+    // wheel speed, including after friction-circle scaling. The bounds above
+    // bracket the root even when the tire is fully saturated.
+    for _ in 0..28 {
+        let midpoint = (lower + upper) * 0.5;
+        if residual(midpoint) > 0.0 {
+            upper = midpoint;
+        } else {
+            lower = midpoint;
+        }
+    }
+    (lower + upper) * 0.5
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Dirt,
@@ -752,7 +843,12 @@ pub fn vehicle_physics(
             wheel_position,
         );
         let mount_velocity = chassis_forces.velocity_at_point(mount);
-        let suspension_velocity = (wheel_forces.linear_velocity() - mount_velocity).dot(down);
+        // Measure suspension motion at the wheel-side joint anchor, not at the
+        // tire center. The prismatic motor uses those same anchor velocities.
+        let wheel_anchor =
+            wheel_position + wheel_forces.rotation() * Vec3::Y * definition.suspension_rest_length;
+        let suspension_velocity =
+            (wheel_forces.velocity_at_point(wheel_anchor) - mount_velocity).dot(down);
         let mut state = vehicle.wheels[index];
         state.steer = if index < 2 { vehicle.steering } else { 0.0 };
         state.suspension_length = if length.is_finite() {
@@ -824,41 +920,16 @@ pub fn vehicle_physics(
 
             let (wheel_forward, wheel_right) =
                 tire_basis(root_rotation, state.steer, contact.normal);
-            let contact_velocity = wheel_forces.velocity_at_point(contact.point);
+            // The prismatic joint constrains the wheel carrier's orientation.
+            // Use the sprung-mass mount as the tire-force point and evaluate
+            // slip at that same point. Applying a second torque at the ground
+            // contact would fight the joint and inject energy into pitch/yaw;
+            // the contact-patch torque is already represented by wheel spin.
+            let contact_velocity = mount_velocity;
             let wheel_forward_speed = contact_velocity.dot(wheel_forward);
             let lateral_speed = contact_velocity.dot(wheel_right);
             let rolling_speed = omega * definition.wheel_radius;
-            let slip_ratio = (rolling_speed - wheel_forward_speed)
-                / (2.0 + wheel_forward_speed.abs() * 0.12).max(2.0);
-            let mut longitudinal = (slip_ratio * 10.0).clamp(-1.0, 1.0) * tire_friction * tire_load;
             let lateral_grip = if handbrake && index >= 2 { 0.32 } else { 1.0 };
-            let mut lateral = (-lateral_speed / (2.0 + wheel_forward_speed.abs() * 0.10))
-                .clamp(-1.0, 1.0)
-                * 7.0
-                * tire_friction
-                * tire_load
-                * lateral_grip;
-            let max_grip = tire_friction * tire_load;
-            let combined = (longitudinal * longitudinal + lateral * lateral).sqrt();
-            if combined > max_grip && combined > 0.001 {
-                let scale = max_grip / combined;
-                longitudinal *= scale;
-                lateral *= scale;
-            }
-            let tire_force = wheel_forward * longitudinal + wheel_right * lateral;
-            if tire_load > 0.0 {
-                chassis_forces.apply_force_at_point(tire_force, contact.point);
-                chassis_forces.apply_force_at_point(
-                    rolling_resistance_force(
-                        wheel_forward,
-                        wheel_forward_speed,
-                        tire_load,
-                        definition.rolling_resistance,
-                    ),
-                    contact.point,
-                );
-            }
-
             let driven = index >= 2;
             let torque_direction = if vehicle.reverse { -1.0 } else { 1.0 };
             let torque_curve = 1.0 - 0.42 * (rolling_speed.abs() / 48.0).clamp(0.0, 1.0);
@@ -869,7 +940,18 @@ pub fn vehicle_physics(
             };
             let brake_torque =
                 vehicle.brake * 1250.0 + if handbrake && driven { 1900.0 } else { 0.0 };
-            omega += (drive_torque - longitudinal * definition.wheel_radius) * dt / WHEEL_INERTIA;
+
+            omega = integrate_wheel_spin(
+                omega,
+                wheel_forward_speed,
+                lateral_speed,
+                definition.wheel_radius,
+                tire_friction,
+                tire_load,
+                lateral_grip,
+                drive_torque,
+                dt,
+            );
             if brake_torque > 0.0 {
                 let brake_delta = brake_torque * dt / WHEEL_INERTIA;
                 if omega.abs() <= brake_delta {
@@ -879,6 +961,35 @@ pub fn vehicle_physics(
                 }
             } else if vehicle.throttle == 0.0 {
                 omega *= (1.0 - dt * 1.8).max(0.0);
+            }
+            omega = omega.clamp(-150.0, 150.0);
+
+            // Use the solved speed for this tick's force as well. Applying the
+            // old slip force while integrating a new speed would reintroduce a
+            // one-tick feedback delay into the suspension.
+            let slip_forces = tire_slip_forces(
+                omega,
+                wheel_forward_speed,
+                lateral_speed,
+                definition.wheel_radius,
+                tire_friction,
+                tire_load,
+                lateral_grip,
+            );
+            let tire_force =
+                wheel_forward * slip_forces.longitudinal + wheel_right * slip_forces.lateral;
+            if tire_load > 0.0 {
+                // Keep the force and slip velocity in one consistent frame.
+                chassis_forces.apply_force_at_point(tire_force, mount);
+                chassis_forces.apply_force_at_point(
+                    rolling_resistance_force(
+                        wheel_forward,
+                        wheel_forward_speed,
+                        tire_load,
+                        definition.rolling_resistance,
+                    ),
+                    mount,
+                );
             }
 
             // Contact normal speed is negative while approaching. Unlike the
@@ -1045,6 +1156,45 @@ mod tests {
         assert!(forward.dot(right).abs() < 0.0001);
         assert!((forward.length() - 1.0).abs() < 0.0001);
         assert!((right.length() - 1.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn implicit_wheel_spin_satisfies_the_implicit_equation() {
+        let dt = 1.0 / FIXED_HZ as f32;
+        for (omega, forward_speed, drive) in [
+            (30.0, 10.0, 0.0),
+            (-30.0, -10.0, -1200.0),
+            (80.0, 35.0, 1200.0),
+        ] {
+            let next = integrate_wheel_spin(
+                omega,
+                forward_speed,
+                0.0,
+                0.43,
+                1.728,
+                5_000.0,
+                1.0,
+                drive,
+                dt,
+            );
+            assert!(next.is_finite());
+            let forces = tire_slip_forces(next, forward_speed, 0.0, 0.43, 1.728, 5_000.0, 1.0);
+            let residual = next - omega - (drive - forces.longitudinal * 0.43) * dt / WHEEL_INERTIA;
+            assert!(residual.abs() < 0.001, "residual was {residual}");
+            assert!(forces.longitudinal.abs() <= 1.728 * 5_000.0 + 0.001);
+        }
+    }
+
+    #[test]
+    fn implicit_wheel_spin_does_not_grow_without_drive() {
+        let dt = 1.0 / FIXED_HZ as f32;
+        let mut omega = 30.0;
+        for _ in 0..240 {
+            omega = integrate_wheel_spin(omega, 10.0, 0.0, 0.43, 1.728, 5_000.0, 1.0, 0.0, dt);
+            assert!(omega.is_finite());
+            assert!(omega.abs() <= 30.0 + 0.001);
+        }
+        assert!((omega * 0.43 - 10.0).abs() < 0.1);
     }
 
     #[test]
