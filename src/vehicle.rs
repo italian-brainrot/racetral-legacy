@@ -289,6 +289,26 @@ pub fn spawn_vehicle(
     definition: VehicleDefinition,
     spawn_position: Vec3,
 ) -> Entity {
+    spawn_vehicle_with_rotation(
+        commands,
+        asset_server,
+        materials,
+        definition,
+        spawn_position,
+        Quat::IDENTITY,
+    )
+}
+
+/// Spawn a vehicle with an explicit chassis yaw/rotation. Wheel bodies and
+/// their joint frames use the same initial rotation as the chassis.
+pub fn spawn_vehicle_with_rotation(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    materials: &mut Assets<StandardMaterial>,
+    definition: VehicleDefinition,
+    spawn_position: Vec3,
+    spawn_rotation: Quat,
+) -> Entity {
     let paint = VehiclePaint {
         body: material(materials, hex_color(&definition.body_color), 0.66),
         accent: material(materials, hex_color(&definition.accent_color), 0.58),
@@ -311,7 +331,7 @@ pub fn spawn_vehicle(
             AngularDamping(0.12),
             MaxLinearSpeed(90.0),
             MaxAngularSpeed(18.0),
-            Transform::from_translation(spawn_position),
+            Transform::from_translation(spawn_position).with_rotation(spawn_rotation),
             GlobalTransform::default(),
             Visibility::Visible,
             InheritedVisibility::default(),
@@ -364,7 +384,7 @@ pub fn spawn_vehicle(
         root,
         paint,
         spawn_position,
-        Quat::IDENTITY,
+        spawn_rotation,
     );
 
     root

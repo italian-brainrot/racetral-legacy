@@ -70,6 +70,8 @@ screenshot timing.
 - First-person and chase cameras, speed/gear HUD, and minimap
 - In-engine GPU screenshot capture, including windowless `--headless` capture
 - Local Unix-socket programmatic menu, driving, camera, screenshot, status, and quit
+- Headless physics stress commands for static/dynamic primitives, cuboid stacks,
+  configurable soft shapes, additional cars, object listing/cleanup, forces, and impulses
 
 No AI opponents or race modes are enabled yet. The vehicle and map JSON files in
 `assets/content/` are the first modding interface; see `assets/content/README.md`.
@@ -99,6 +101,9 @@ env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --fast-forward --skip-menu \
   --control-socket /tmp/racetral.sock
 tools/build_blender_assets.sh  # optional: rebuild Blender sources and GLBs
 ```
+
+See `CONTROL.md` for the headless stress-test command grammar and examples,
+including 10×10×10 stacks, soft-mesh resolution, and force targeting.
 
 Physics runs at 120 Hz. `--fast-forward` batches exact fixed steps and removes
 only the test runner's real-time sleep; it never increases the physics `dt`.

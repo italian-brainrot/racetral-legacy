@@ -24,6 +24,7 @@ use crate::{
     menu::{self, FreeRoamSelection, MenuAction, MenuRequest, MenuState},
     previews::MenuPreviews,
     screenshot::{ScreenshotTarget, request_screenshot},
+    stress::{self, StressCommand, StressObject, StressRequest, StressRequestQueue},
     suspension::WheelBody,
     terrain::height_at,
     vehicle::Vehicle,
@@ -83,6 +84,7 @@ enum ControlCommand {
     Roll { angle: f32, height: f32 },
     Teleport { x: f32, z: f32, yaw: f32 },
     Menu(MenuRequest),
+    Stress(StressCommand),
     Screenshot(PathBuf),
     Status,
     Quit,
@@ -176,19 +178,24 @@ fn handle_client(stream: UnixStream, sender: Sender<ControlMessage>) {
                 continue;
             }
         };
-        let is_status = matches!(command, ControlCommand::Status);
+        let is_stress = matches!(&command, ControlCommand::Stress(_));
+        let waits_for_response = is_stress || matches!(&command, ControlCommand::Status);
         let (response_sender, response_receiver) = mpsc::channel();
         let message = ControlMessage {
             command,
-            response: is_status.then_some(response_sender),
+            response: waits_for_response.then_some(response_sender),
         };
         if sender.send(message).is_err() {
             return;
         }
-        if is_status {
+        if waits_for_response {
             let response = response_receiver
-                .recv_timeout(Duration::from_secs(2))
-                .unwrap_or_else(|_| "error status response timed out".into());
+                .recv_timeout(if is_stress {
+                    Duration::from_secs(30)
+                } else {
+                    Duration::from_secs(2)
+                })
+                .unwrap_or_else(|_| "error command response timed out".into());
             let _ = writeln!(writer, "{response}");
             let _ = writer.flush();
         } else {
@@ -199,6 +206,9 @@ fn handle_client(stream: UnixStream, sender: Sender<ControlMessage>) {
 }
 
 fn parse_command(line: &str) -> Result<ControlCommand, String> {
+    if stress::is_command(line) {
+        return Ok(ControlCommand::Stress(stress::parse_command(line)?));
+    }
     let mut parts = line.split_whitespace();
     let command = parts.next().unwrap_or_default();
     match command {
@@ -372,6 +382,7 @@ pub fn setup_control(mut commands: Commands, settings: Res<ControlSettings>) {
 pub fn apply_commands(
     mut commands: Commands,
     channel: Option<Res<ControlChannel>>,
+    mut stress_requests: ResMut<StressRequestQueue>,
     mut input: ResMut<GameInput>,
     mut camera: ResMut<CameraMode>,
     content: Res<Content>,
@@ -382,12 +393,14 @@ pub fn apply_commands(
     screenshot_target: Res<ScreenshotTarget>,
     mut vehicles: Query<
         (
+            Entity,
             &mut Vehicle,
             &mut Position,
             &mut Rotation,
             &mut LinearVelocity,
             &mut AngularVelocity,
             &mut Transform,
+            Option<&StressObject>,
         ),
         (With<Vehicle>, Without<WheelBody>),
     >,
@@ -429,12 +442,14 @@ pub fn apply_commands(
                 // Direct physics-state control for headless collision tests and
                 // for checking the recovery flow without window key events.
                 for (
+                    _,
                     mut vehicle,
                     mut position,
                     mut rotation,
                     mut linear,
                     mut angular,
                     mut transform,
+                    ..,
                 ) in &mut vehicles
                 {
                     vehicle.impact = None;
@@ -451,12 +466,14 @@ pub fn apply_commands(
                 // Place the chassis at a repeatable roll angle for suspension
                 // and sideways-impact regression tests.
                 for (
+                    _,
                     mut vehicle,
                     mut position,
                     mut rotation,
                     mut linear,
                     mut angular,
                     mut transform,
+                    ..,
                 ) in &mut vehicles
                 {
                     vehicle.impact = None;
@@ -476,12 +493,14 @@ pub fn apply_commands(
                 // headless collision and screenshot tests.
                 let y = height_at(&content.map, x, z) + 1.25;
                 for (
+                    _,
                     mut vehicle,
                     mut position,
                     mut rotation,
                     mut linear,
                     mut angular,
                     mut transform,
+                    ..,
                 ) in &mut vehicles
                 {
                     vehicle.impact = None;
@@ -495,6 +514,12 @@ pub fn apply_commands(
                     linear.0 = Vec3::ZERO;
                     angular.0 = Vec3::ZERO;
                 }
+            }
+            ControlCommand::Stress(request) => {
+                stress_requests.push(StressRequest {
+                    command: request,
+                    response,
+                });
             }
             ControlCommand::Menu(request) => {
                 menu::apply_menu_request(
@@ -511,9 +536,11 @@ pub fn apply_commands(
             }
             ControlCommand::Status => {
                 if let Some(response) = response {
-                    let status = if let Some((vehicle, position, rotation, ..)) =
-                        vehicles.iter_mut().next()
-                    {
+                    let mut player = vehicles.iter_mut().find(|item| item.7.is_none());
+                    if player.is_none() {
+                        player = vehicles.iter_mut().next();
+                    }
+                    let status = if let Some((entity, vehicle, position, rotation, ..)) = player {
                         let lengths = vehicle
                             .wheels
                             .iter()
@@ -530,6 +557,7 @@ pub fn apply_commands(
                             .join(",");
                         let wheel_positions = wheels
                             .iter()
+                            .filter(|(wheel, _, _)| wheel.vehicle == entity)
                             .map(|(wheel, position, rotation)| {
                                 format!(
                                     "{}:{:.2},{:.2},{:.2}/q{:.2},{:.2},{:.2},{:.2}",
@@ -628,5 +656,13 @@ mod tests {
         ));
         assert!(parse_command("menu car").is_err());
         assert!(parse_command("menu start now").is_err());
+        assert!(matches!(
+            parse_command("spawn cuboid 0 5 0 1 1 1 dynamic"),
+            Ok(ControlCommand::Stress(StressCommand::Spawn(_)))
+        ));
+        assert!(matches!(
+            parse_command("force box 10 0 0"),
+            Ok(ControlCommand::Stress(StressCommand::Force(_)))
+        ));
     }
 }

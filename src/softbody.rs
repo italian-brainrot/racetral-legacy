@@ -48,6 +48,22 @@ pub struct DeformableVehiclePart {
     pub vehicle: Entity,
 }
 
+/// A deformable primitive owned by a standalone rigid body. The root supplies
+/// the rigid transform, velocity, and collision proxy used by the same
+/// mass-spring solver as vehicle panels.
+#[derive(Component)]
+pub struct DeformableShapePart {
+    pub body: Entity,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PendingForce {
+    force: Vec3,
+    point: Option<Vec3>,
+    dt: f32,
+    mass: f32,
+}
+
 /// A welded mass-spring mesh for one imported Blender mesh primitive.
 ///
 /// `rest_positions` are in vehicle-local coordinates.  The original mesh's
@@ -65,6 +81,7 @@ pub struct DeformableBody {
     initialized: bool,
     last_root_position: Vec3,
     pending_impacts: Vec<Impact>,
+    pending_forces: Vec<PendingForce>,
 }
 
 impl DeformableBody {
@@ -136,6 +153,7 @@ impl DeformableBody {
             initialized: false,
             last_root_position: Vec3::ZERO,
             pending_impacts: Vec::new(),
+            pending_forces: Vec::new(),
         })
     }
 
@@ -164,6 +182,55 @@ impl DeformableBody {
             return;
         }
         self.apply_impact(impact, root);
+    }
+
+    /// Apply an external force to the particle mesh. The force is distributed
+    /// over the particles in proportion to their mass. If `point` is supplied,
+    /// nearby particles receive a larger share, producing off-center
+    /// deformation while the rigid body receives the corresponding Avian
+    /// force and torque.
+    ///
+    /// Headless commands can arrive before the first soft-body initialization;
+    /// in that case the request is queued until particle positions exist.
+    pub fn apply_external_force(&mut self, force: Vec3, point: Option<Vec3>, dt: f32, mass: f32) {
+        if !force.is_finite() || !dt.is_finite() || !mass.is_finite() || mass <= 0.0 {
+            return;
+        }
+        if !self.initialized {
+            self.pending_forces.push(PendingForce {
+                force,
+                point,
+                dt,
+                mass,
+            });
+            return;
+        }
+        self.apply_external_force_now(force, point, dt, mass);
+    }
+
+    fn apply_external_force_now(&mut self, force: Vec3, point: Option<Vec3>, dt: f32, mass: f32) {
+        let count = self.world_positions.len();
+        if count == 0 || force == Vec3::ZERO {
+            return;
+        }
+
+        let weights: Vec<f32> = if let Some(point) = point {
+            self.world_positions
+                .iter()
+                .map(|position| 1.0 / (position.distance(point) + 0.05).max(0.05))
+                .collect()
+        } else {
+            vec![1.0; count]
+        };
+        let total_weight: f32 = weights.iter().sum();
+        if total_weight <= 0.0 || !total_weight.is_finite() {
+            return;
+        }
+        let particle_mass = mass / count as f32;
+        for (index, weight) in weights.into_iter().enumerate() {
+            let acceleration = force * (weight / total_weight) / particle_mass;
+            self.world_velocities[index] += acceleration * dt;
+        }
     }
 
     fn apply_impact(&mut self, impact: Impact, root: &Transform) {
@@ -369,34 +436,36 @@ fn add_spring(
     }
 }
 
-/// Exclude every collider in the vehicle hierarchy from spatial queries. This
-/// includes the independent wheel bodies, whose colliders are not chassis
-/// children; otherwise soft panels would collide with their own tires.
-pub fn vehicle_query_filter(
-    vehicle: Entity,
+/// Exclude every collider in a body's hierarchy from spatial queries. For a
+/// vehicle this also includes its independent wheel bodies, whose colliders
+/// are not chassis children; otherwise soft panels would collide with their
+/// own tires. Standalone soft shapes use the same filter with their root.
+pub fn body_query_filter(
+    body: Entity,
     children: &Query<&Children>,
     colliders: &Query<(Entity, &ColliderOf)>,
     wheel_bodies: &Query<(Entity, &WheelBody)>,
 ) -> SpatialQueryFilter {
-    let mut excluded = HashSet::from([vehicle]);
-    for descendant in children.iter_descendants(vehicle) {
+    let mut excluded = HashSet::from([body]);
+    for descendant in children.iter_descendants(body) {
         excluded.insert(descendant);
     }
     let wheel_roots: HashSet<Entity> = wheel_bodies
         .iter()
-        .filter(|(_, wheel)| wheel.vehicle == vehicle)
+        .filter(|(_, wheel)| wheel.vehicle == body)
         .map(|(entity, _)| entity)
         .collect();
     for (entity, collider_of) in colliders.iter() {
-        if collider_of.body == vehicle || wheel_roots.contains(&collider_of.body) {
+        if collider_of.body == body || wheel_roots.contains(&collider_of.body) {
             excluded.insert(entity);
         }
     }
     SpatialQueryFilter::from_excluded_entities(excluded)
 }
 
-/// Fixed-step soft-body integration and mesh writeback.  This runs after
-/// Avian's writeback so particle anchors use the latest chassis transform.
+/// Fixed-step soft-body integration and mesh writeback. This runs after
+/// Avian's writeback so particle anchors use the latest rigid-body transform.
+/// Both vehicle panels and standalone stress shapes use this solver.
 pub fn soft_body_physics(
     time: Res<Time<Fixed>>,
     spatial_query: SpatialQuery,
@@ -409,7 +478,12 @@ pub fn soft_body_physics(
         &AngularVelocity,
         &ComputedCenterOfMass,
     )>,
-    mut bodies: Query<(&mut DeformableBody, &Mesh3d, &DeformableVehiclePart)>,
+    mut bodies: Query<(
+        &mut DeformableBody,
+        &Mesh3d,
+        Option<&DeformableVehiclePart>,
+        Option<&DeformableShapePart>,
+    )>,
     mut meshes: ResMut<Assets<Mesh>>,
     content: Res<crate::content::Content>,
     wheel_bodies: Query<(Entity, &WheelBody)>,
@@ -418,9 +492,16 @@ pub fn soft_body_physics(
     let particle_shape = Collider::sphere(PARTICLE_RADIUS);
     let mut filters: HashMap<Entity, SpatialQueryFilter> = HashMap::new();
 
-    for (mut body, mesh_handle, part) in &mut bodies {
+    for (mut body, mesh_handle, vehicle_part, shape_part) in &mut bodies {
+        let target = if let Some(part) = vehicle_part {
+            part.vehicle
+        } else if let Some(part) = shape_part {
+            part.body
+        } else {
+            continue;
+        };
         let Ok((position, rotation, linear_velocity, angular_velocity, center_of_mass)) =
-            roots.get(part.vehicle)
+            roots.get(target)
         else {
             continue;
         };
@@ -430,7 +511,7 @@ pub fn soft_body_physics(
             body.reset(&root, linear_velocity.0, angular_velocity.0, center_of_mass);
         }
 
-        // Map wrapping teleports the root.  Translate particles by the same
+        // Map wrapping teleports the root. Translate particles by the same
         // delta instead of letting the anchor springs stretch across the map.
         let root_delta = position.0 - body.last_root_position;
         let wrap_distance = content.map.size * 0.25;
@@ -442,11 +523,12 @@ pub fn soft_body_physics(
         body.last_root_position = position.0;
 
         let filter = filters
-            .entry(part.vehicle)
-            .or_insert_with(|| {
-                vehicle_query_filter(part.vehicle, &children, &colliders, &wheel_bodies)
-            })
+            .entry(target)
+            .or_insert_with(|| body_query_filter(target, &children, &colliders, &wheel_bodies))
             .clone();
+        for pending in std::mem::take(&mut body.pending_forces) {
+            body.apply_external_force_now(pending.force, pending.point, pending.dt, pending.mass);
+        }
         for impact in std::mem::take(&mut body.pending_impacts) {
             body.apply_impact(impact, &root);
         }
@@ -518,6 +600,20 @@ mod tests {
             body.world_velocities
                 .iter()
                 .any(|velocity| velocity.x > 0.0)
+        );
+    }
+
+    #[test]
+    fn external_force_changes_particle_velocities_by_mass() {
+        let mesh = crate::graphics::box_mesh(Vec3::ONE);
+        let mut body = DeformableBody::new(&mesh, Affine3A::IDENTITY).unwrap();
+        let root = Transform::default();
+        body.reset(&root, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
+        body.apply_external_force(Vec3::X * 10.0, None, 0.5, 4.0);
+        assert!(
+            body.world_velocities
+                .iter()
+                .all(|velocity| (velocity.x - 1.25).abs() < 0.0001)
         );
     }
 

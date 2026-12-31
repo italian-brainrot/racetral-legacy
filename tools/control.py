@@ -22,7 +22,9 @@ def main() -> int:
     command = " ".join(command_parts)
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(4.0)
+            # Large stacks and soft meshes can take longer to acknowledge than
+            # a single driving command. The server uses a matching timeout.
+            client.settimeout(35.0)
             client.connect(socket_path)
             client.sendall((command + "\n").encode())
             response = client.makefile("rb").readline().decode().strip()

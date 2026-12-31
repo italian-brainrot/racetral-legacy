@@ -9,6 +9,7 @@ mod model;
 mod previews;
 mod screenshot;
 mod softbody;
+mod stress;
 mod suspension;
 mod terrain;
 mod ui;
@@ -40,6 +41,7 @@ use screenshot::{
     ScreenshotSettings, ScreenshotTarget, create_headless_target, screenshot_controls,
 };
 use softbody::soft_body_physics;
+use stress::{StressRegistry, StressRequestQueue};
 use suspension::{
     WheelBody, reset_wheel_bodies, update_suspension_motor_targets_substep,
     update_suspension_visuals,
@@ -167,6 +169,8 @@ fn main() {
         .insert_resource(screenshot_settings)
         .insert_resource(ScreenshotTarget::default())
         .insert_resource(control_settings)
+        .insert_resource(StressRegistry::default())
+        .insert_resource(StressRequestQueue::default())
         .insert_resource(GameInput::default())
         .insert_resource(menu_state)
         .insert_resource(selection)
@@ -211,6 +215,7 @@ fn main() {
                 apply_commands,
                 menu::update_button_style,
                 start_free_roam,
+                stress::apply_requests,
                 initialize_vehicle_visuals,
                 apply_vehicle_paint,
                 update_camera,

@@ -169,9 +169,31 @@
   Authoring and coordinate conventions are in `assets/blender/README.md` and
   `docs/VEHICLES.md`.
 
+## Headless physics stress tools
+
+- `src/stress.rs` implements the socket stress-test API. Rigid cuboids,
+  spheres, and cylinders use Avian primitive colliders and Bevy primitive
+  meshes. `spawn stack` creates a group of cuboids with shared mesh/material
+  handles; stack group IDs can be used as force targets. Compact `stack N` and
+  `stack NxNxN` forms are available in addition to explicit `X Y Z NX NY NZ`.
+- Soft stress shapes use `DeformableShapePart` and the existing welded
+  mass-spring solver in `src/softbody.rs`, with an Avian rigid collision proxy
+  supplying root motion and contacts. `resolution` controls mesh/particle
+  density; physical `density` is independent. This is a debug deformation
+  model, not a future full volumetric soft-body implementation.
+- `StressObject` marks spawned shapes, soft shapes, and cars. The original
+  free-roam player is intentionally unmarked, so `status` and `force player`
+  remain deterministic when additional cars exist. `force`/`impulse` support
+  IDs, stack groups, `rigid`, `soft`, `cars`, `all`, and `player`, with optional
+  world-space application points and torque. `clear` also removes unparented
+  wheels and suspension joints belonging to spawned cars.
+- Stress commands require an active free-roam world (`--skip-menu` or
+  `menu start`). They return responses after execution; large requests use a
+  longer socket/client timeout. See `CONTROL.md` for the complete grammar.
+
 ## Validation
 
-- `cargo test` passes 56 tests. Coverage includes menu/catalog flow, generated
+- `cargo test` passes 60 tests. Coverage includes menu/catalog flow, generated
   previews, surface presets and flat-grid terrain, heightfield heights and
   internal-edge handling, asset references and exact static mesh collision,
   soft-body construction/impact/settling, suspension limits/contact/load/tire
@@ -182,6 +204,12 @@
 - `cargo clippy --all-targets -- -D warnings` and `git diff --check` pass.
   `tools/blender/build_assets.py` and `tools/control.py` also pass Python
   compilation checks.
+- Windowless stress validation covered rigid and soft primitive spawning,
+  additional cars, individual/group/player forces and impulses, deterministic
+  player status, cleanup of spawned car wheels/joints, and a 10x10x10 stack
+  (1,000 cuboids) with group force and cleanup. A pipelined socket test also
+  verified spawn → list → force → clear ordering. Stress instability and
+  performance tuning are intentionally left for a future session.
 - Windowless socket validation covered straight driving/steering, side roll,
   inversion/recovery, teleport invalidation, and seam crossings in both directions
   on Grid Map and Red Dunes. The jointed wheels remained attached and the car
