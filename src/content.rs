@@ -145,6 +145,7 @@ fn validate_vehicle_assets(root: &Path, vehicle: &VehicleDefinition) -> Result<(
         ("vehicle body", &vehicle.model),
         ("wheel", &vehicle.wheel_model),
     ];
+    paths.extend(vehicle.preview.iter().map(|path| ("vehicle preview", path)));
     paths.extend(
         vehicle
             .fixtures
@@ -159,6 +160,9 @@ fn validate_vehicle_assets(root: &Path, vehicle: &VehicleDefinition) -> Result<(
 
 fn validate_map_assets(root: &Path, map: &MapDefinition) -> Result<(), String> {
     let assets_root = root.parent().unwrap_or(root);
+    if let Some(preview) = &map.preview {
+        validate_asset(assets_root, "map preview", preview)?;
+    }
     for rock in &map.rocks {
         validate_asset(assets_root, "rock", &rock.model)?;
     }
@@ -239,6 +243,10 @@ pub struct VehicleDefinition {
     pub spawn: [f32; 2],
     /// glTF scene paths are relative to `assets/`, not to this JSON file.
     pub model: PathBuf,
+    /// Optional menu thumbnail, also relative to `assets/`. Without one the
+    /// menu draws a colour-matched placeholder instead of failing to load.
+    #[serde(default)]
+    pub preview: Option<PathBuf>,
     pub wheel_model: PathBuf,
     /// Dimensions of the source wheel in its own coordinate system.  Shared
     /// wheels use a unit radius and width, so these default to 1.0.
@@ -375,6 +383,10 @@ pub struct MapDefinition {
     pub grid_resolution: u32,
     pub seed: u32,
     pub spawn: [f32; 2],
+    /// Optional menu thumbnail. If omitted, a shaded relief preview is
+    /// generated from the map's terrain and landmarks.
+    #[serde(default)]
+    pub preview: Option<PathBuf>,
     pub sky_color: String,
     pub fog_color: String,
     pub sun_color: String,
@@ -477,6 +489,7 @@ mod tests {
             grid_resolution: 16,
             seed: 1,
             spawn: [0.0, 0.0],
+            preview: None,
             sky_color: "#fff".into(),
             fog_color: "#fff".into(),
             sun_color: "#fff".into(),
@@ -535,6 +548,13 @@ mod tests {
             .default_content();
         assert!(content.vehicle.model.ends_with("dune_rattler.glb"));
         assert!(content.vehicle.wheel_model.ends_with("offroad_wheel.glb"));
+        assert!(
+            content
+                .vehicle
+                .preview
+                .as_ref()
+                .is_some_and(|path| { root.parent().unwrap().join(path).is_file() })
+        );
         assert_eq!(content.vehicle.fixtures.len(), 5);
         assert!(content.vehicle.fixtures.iter().all(|fixture| {
             let path = root.parent().unwrap().join(&fixture.asset);

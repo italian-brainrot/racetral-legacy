@@ -20,6 +20,7 @@
   "accent_color": "#26343a",
   "spawn": [0.0, 0.0],
   "model": "models/vehicles/dune_rattler.glb",
+  "preview": "previews/vehicles/dune_rattler.png",
   "wheel_model": "models/shared/offroad_wheel.glb",
   "wheel_model_radius": 1.0,
   "wheel_model_width": 1.0,

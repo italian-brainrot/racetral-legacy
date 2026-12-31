@@ -164,6 +164,7 @@ mod tests {
             grid_resolution: 32,
             seed: 4,
             spawn: [0.0, 0.0],
+            preview: None,
             sky_color: "#fff".into(),
             fog_color: "#fff".into(),
             sun_color: "#fff".into(),

@@ -81,7 +81,8 @@ Send one newline-terminated command per connection, or reuse a connection for
 multiple commands. `tools/control.py` is a small standard-library client:
 
 ```sh
-# Navigate the same menu requests used by the buttons.
+# Navigate the same menu requests used by the buttons. Selecting a card
+# advances to the next step: vehicle grid -> map grid -> review.
 python3 tools/control.py /tmp/racetral.sock menu free-roam
 python3 tools/control.py /tmp/racetral.sock menu car dune_rattler
 python3 tools/control.py /tmp/racetral.sock menu track red_dunes
@@ -114,7 +115,9 @@ selection, for example:
 ok speed=6.51 x=2.42 y=1.08 z=-16.10 gear=D screen=playing vehicle=dune_rattler track=red_dunes
 ```
 
-While still in a menu, `status` returns the screen and current selection instead:
+While still in a menu, `status` returns the screen and current selection instead.
+The guided flow reports `free_roam` (vehicle grid), `free_roam_map` (map grid),
+and `free_roam_review` (confirmation):
 
 ```text
 ok screen=free_roam vehicle=dune_rattler track=red_dunes
@@ -124,10 +127,10 @@ ok screen=free_roam vehicle=dune_rattler track=red_dunes
 
 | Command | Effect |
 | --- | --- |
-| `menu free-roam` | Open the vehicle/track setup screen |
-| `menu back` | Return to the main menu |
-| `menu car ID` / `menu vehicle ID` | Select a vehicle by its JSON `id` |
-| `menu track ID` / `menu map ID` | Select a track by its JSON `id` |
+| `menu free-roam` | Open the vehicle preview grid |
+| `menu back` | Go back one step (vehicle grid → main menu, map grid → vehicles, review → maps) |
+| `menu car ID` / `menu vehicle ID` | During free roam, select a vehicle by its JSON `id` and advance to the map grid |
+| `menu track ID` / `menu map ID` | During free roam, select a track by its JSON `id` and advance to review |
 | `menu prev-car` / `menu next-car` | Cycle vehicles |
 | `menu prev-track` / `menu next-track` | Cycle tracks |
 | `menu start` | Start free roam with the current selection |

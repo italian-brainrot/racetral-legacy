@@ -10,10 +10,10 @@ The base game content is loaded from ordinary JSON files at startup.
 }
 ```
 
-Add another JSON file to the appropriate array to make it selectable with the
-menu's Prev/Next controls. Edit the JSON files in `vehicles/` and `maps/` and
-restart the game to try changes without touching Rust. The older single
-`vehicle`/`map` manifest fields are still accepted for existing mods.
+Add another JSON file to the appropriate array to make it selectable in the
+menu's vehicle or map preview grid. Edit the JSON files in `vehicles/` and
+`maps/` and restart the game to try changes without touching Rust. The older
+single `vehicle`/`map` manifest fields are still accepted for existing mods.
 
 ## Vehicles
 
@@ -31,6 +31,9 @@ forces are SI units.
   resistance of `0.012`.
 
 - `model` is the Blender-exported body GLB.
+- `preview` is an optional PNG thumbnail relative to `assets/`, for example
+  `previews/vehicles/dune_rattler.png`. If it is omitted, the menu draws a
+  colour-matched fallback so older mods remain usable.
 - `wheel_model` is a reusable wheel GLB. The supplied wheel is a unit wheel;
   `wheel_model_radius` and `wheel_model_width` describe its source dimensions.
 - `fixtures` instances reusable GLB scenes such as the roll cage, seats, and
@@ -54,7 +57,12 @@ documented in `../blender/README.md`, including the `racetral_collision` and
 and static rocks. The terrain wraps at `size`; all dune waves use integer
 frequencies so opposite edges match. The vehicle spawn offset is added to the
 map spawn when placing the first car. The selected vehicle and map are applied
-when **Start free roam** is pressed; browsing the menu does not alter gameplay.
+when **Start free roam** is pressed on the review screen; browsing the menu does
+not alter gameplay.
+
+A map can optionally set `preview` to a PNG relative to `assets/`. If omitted,
+the menu generates a shaded-relief thumbnail from `height_at`, including the
+map's ramps, rocks, and spawn marker, so new maps get a preview automatically.
 
 Each rock is a Blender-exported GLB instance rather than a procedural mesh:
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 import os
 import random
+import shutil
 from pathlib import Path
 import sys
 
@@ -33,6 +34,7 @@ if "--" in sys.argv:
 ASSETS = ROOT / "assets"
 BLENDER = ASSETS / "blender"
 MODELS = ASSETS / "models"
+PREVIEWS = ASSETS / "previews"
 RENDERS = ROOT / "docs" / "renders"
 for directory in (
     BLENDER / "shared",
@@ -40,6 +42,7 @@ for directory in (
     MODELS / "shared" / "fixtures",
     MODELS / "shared" / "rocks",
     MODELS / "vehicles",
+    PREVIEWS / "vehicles",
     RENDERS,
 ):
     directory.mkdir(parents=True, exist_ok=True)
@@ -1007,6 +1010,9 @@ def build_vehicle() -> None:
     scene.render.filepath = str(RENDERS / "dune_rattler.png")
     bpy.ops.render.render(write_still=True)
     print(f"RENDERED {(RENDERS / 'dune_rattler.png').relative_to(ROOT)}")
+    preview_path = PREVIEWS / "vehicles" / "dune_rattler.png"
+    shutil.copyfile(RENDERS / "dune_rattler.png", preview_path)
+    print(f"COPIED {preview_path.relative_to(ROOT)} to the menu previews")
 
 
 def make_rock(

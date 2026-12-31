@@ -22,6 +22,7 @@ use crate::{
     content::{Content, ContentCatalog},
     input::GameInput,
     menu::{self, FreeRoamSelection, MenuAction, MenuRequest, MenuState},
+    previews::MenuPreviews,
     screenshot::{ScreenshotTarget, request_screenshot},
     terrain::height_at,
     vehicle::Vehicle,
@@ -364,6 +365,7 @@ pub fn apply_commands(
     catalog: Res<ContentCatalog>,
     mut menu: ResMut<MenuState>,
     mut selection: ResMut<FreeRoamSelection>,
+    previews: Res<MenuPreviews>,
     screenshot_target: Res<ScreenshotTarget>,
     mut vehicles: Query<(
         &mut Vehicle,
@@ -458,6 +460,7 @@ pub fn apply_commands(
                     &mut menu,
                     &mut selection,
                     &catalog,
+                    &previews,
                 );
             }
             ControlCommand::Screenshot(path) => {

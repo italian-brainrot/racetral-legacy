@@ -6,6 +6,7 @@ mod graphics;
 mod input;
 mod menu;
 mod model;
+mod previews;
 mod screenshot;
 mod softbody;
 mod terrain;
@@ -33,6 +34,7 @@ use graphics::{desert_texture, hex_color};
 use input::GameInput;
 use menu::{FreeRoamSelection, MenuCamera, MenuRoot, MenuScreen, MenuState};
 use model::{scene_handle, static_mesh_collision};
+use previews::MenuPreviews;
 use screenshot::{
     ScreenshotSettings, ScreenshotTarget, create_headless_target, screenshot_controls,
 };
@@ -226,6 +228,13 @@ fn setup(
         RenderTarget::default()
     };
 
+    let previews = if screenshot_settings.skip_menu {
+        MenuPreviews::default()
+    } else {
+        MenuPreviews::new(&asset_server, &mut images, &catalog)
+    };
+    commands.insert_resource(previews.clone());
+
     if screenshot_settings.skip_menu {
         // Automation and debugging can bypass the menu while retaining the
         // exact same world-building path as the Start button.
@@ -239,7 +248,14 @@ fn setup(
             render_target,
         );
     } else {
-        menu::spawn_menu(&mut commands, render_target, &menu, &selection, &catalog);
+        menu::spawn_menu(
+            &mut commands,
+            render_target,
+            &menu,
+            &selection,
+            &catalog,
+            &previews,
+        );
     }
 }
 

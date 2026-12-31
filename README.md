@@ -10,10 +10,12 @@ one seamless desert map.
 cargo run
 ```
 
-The game opens on the main menu. Click **Free roam**, use **Prev / Next** to
-choose a vehicle and track, then click **Start free roam**. The menu is populated
-from every vehicle and map listed in `assets/content/manifest.json`; adding JSON
-content does not require a Rust rebuild.
+The game opens on the main menu. Click **Free roam** to choose a vehicle from
+the preview grid, then choose a track from the map preview grid. A final review
+screen confirms both selections before **Start free roam**. The grids are
+populated from every vehicle and map listed in `assets/content/manifest.json`;
+adding JSON content does not require a Rust rebuild. Vehicle thumbnails can be
+provided in JSON, while map thumbnails are generated from the actual terrain.
 
 For automation or a quick return to the prototype, `--skip-menu` (or
 `--free-roam`) starts directly with the first catalog vehicle and map:
@@ -50,7 +52,7 @@ screenshot timing.
 
 ## Current milestone
 
-- Main menu and free-roam vehicle/track selection
+- Main menu and guided free-roam vehicle/map preview grids with review
 - Data-driven content catalog with legacy single-content manifest support
 - Fixed-step rigid-body chassis with four raycast suspension struts
 - Model-generated compound convex collision for body panels, roof, cage, and fixtures

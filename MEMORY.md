@@ -2,9 +2,10 @@
 
 ## Menu and content catalog
 
-- Normal launches open a main menu with one **Free roam** button. Its setup
-  screen selects a vehicle and track with Prev/Next controls and starts through
-  the same `MenuRequest` path used by the local control socket.
+- Normal launches open a main menu with one **Free roam** button. Its guided
+  flow is a scrollable vehicle preview grid -> map preview grid -> review,
+  then Start through the same `MenuRequest` path used by the local control
+  socket. Card activation and socket selection share the same transitions.
 - `ContentCatalog` loads all JSON entries listed in `assets/content/manifest.json`
   (`vehicles` and `maps` arrays); legacy singular `vehicle`/`map` fields remain
   accepted. `Content` is the active gameplay selection and changes only when
@@ -12,9 +13,15 @@
 - `--skip-menu` (alias `--free-roam`) bypasses the menu for existing automation.
   Headless menu and gameplay screenshots both use the same off-screen render
   target.
+- `MenuPreviews` caches thumbnails once: vehicle JSON may provide an optional
+  `preview` PNG (older mods get a colour-matched fallback), while map previews
+  are generated from the actual terrain unless a PNG is supplied. The grids
+  use Bevy `ScrollArea` for larger catalogs.
 - Socket menu commands include `menu free-roam`, `menu back`, `menu car ID`,
   `menu track ID`, `menu prev-car`, `menu next-car`, `menu prev-track`,
-  `menu next-track`, and `menu start`. `status` reports screen and selection.
+  `menu next-track`, and `menu start`. Selecting a card advances vehicle -> map
+  -> review; Back goes one step back. `status` reports the detailed screen and
+  selection (`free_roam`, `free_roam_map`, `free_roam_review`, `playing`).
 
 ## Milestone 1
 
@@ -68,7 +75,8 @@
 ## Tools
 
 - `tools/build_blender_assets.sh` rebuilds all supplied `.blend` files, GLBs,
-  and `docs/renders/dune_rattler.png` plus `docs/renders/rocks.png`. It handles
+  `docs/renders/dune_rattler.png` plus `docs/renders/rocks.png`, and copies the
+  vehicle render to `assets/previews/vehicles/dune_rattler.png`. It handles
   Blender's NumPy setup. Exports use only the active asset scene, excluding
   preview scenes and stale selections.
 - `tools/export_blender_glb.sh path/to/file.blend --collection Body --output
@@ -99,9 +107,9 @@
 
 ## Validation
 
-- `cargo test` (37 tests), including menu button activation, menu/catalog
-  selection and legacy manifest checks, base vehicle/rock JSON and referenced
-  asset checks, exact static
+- `cargo test` (39 tests), including menu button activation, grid flow,
+  generated previews, menu/catalog selection and legacy manifest checks, base
+  vehicle/rock JSON and referenced asset checks, exact static
   triangle-mesh collision selection, welded soft-body
   construction, impact response, bounded/static settling,
   suspension contact, slope-damper, landing, tire-basis, forward/reverse
@@ -127,10 +135,14 @@
 - Fast-forward socket validation drove about 122 m in two wall-clock seconds,
   versus about 7.4 m in the equivalent normal-headless run, and exited cleanly.
   The menu flow was also captured and exercised windowlessly: main menu,
-  free-roam setup, selected-world start, gameplay HUD, and clean quit. Direct
+  vehicle preview grid, map preview grid, review, selected-world start,
+  gameplay HUD, Back navigation, and clean quit. Direct
   `--skip-menu --fast-forward` driving was rechecked after the menu refactor.
   Automatic fast-forward PNG capture also succeeded. The new Bevy scheduling
   test verifies exact fixed-step batches and unchanged 120 Hz timestep.
+- Final guided-menu GPU captures verified the Blender vehicle thumbnail,
+  terrain-derived map thumbnail, review cards, and all Back transitions. A
+  final `--skip-menu` headless capture also passed after the menu refactor.
 - Xvfb windowed presentation was not a reliable fallback in this environment
   (Vulkan reported no DRI3 support and the GL backend found no adapter). Use the
   no-display `--headless` path for automated rendering tests.

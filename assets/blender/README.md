@@ -21,6 +21,8 @@ This rebuilds:
 - `vehicles/dune_rattler.blend` and `models/vehicles/dune_rattler.glb`
 - `shared/rocks.blend` and the four `models/shared/rocks/rock_*.glb` variants
 - `docs/renders/dune_rattler.png` and `docs/renders/rocks.png`
+- `assets/previews/vehicles/dune_rattler.png` (the same vehicle render, copied
+  for the free-roam menu)
 
 The launcher handles Blender installations whose isolated Python cannot see
 NumPy.  Blender's glTF exporter requires NumPy.
@@ -58,12 +60,16 @@ Reference a vehicle GLB from a vehicle JSON file:
 ```json
 {
   "model": "models/vehicles/my_vehicle.glb",
+  "preview": "previews/vehicles/my_vehicle.png",
   "wheel_model": "models/shared/offroad_wheel.glb",
   "fixtures": []
 }
 ```
 
-All model and fixture paths in vehicle JSON are relative to `assets/`.
+All model, fixture, and optional preview paths in vehicle JSON are relative to
+`assets/`. The preview is a PNG menu thumbnail; without it the game draws a
+colour-matched fallback. The supplied build script copies the Dune Rattler
+render into `assets/previews/vehicles/` after rendering the modelling image.
 
 ## Coordinates and scale
 
@@ -162,4 +168,6 @@ coordinates, but is only the temporary loading fallback; generated model
 collision replaces it after the GLB scenes arrive.
 
 See `assets/content/README.md` for the complete content layout and
-`docs/renders/dune_rattler.png` for the current model preview.
+`docs/renders/dune_rattler.png` for the current model preview. Map JSON can
+optionally provide its own `preview` PNG; otherwise the menu generates one from
+the map terrain.
