@@ -1,6 +1,7 @@
 mod camera;
 mod content;
 mod control;
+mod fast_forward;
 mod graphics;
 mod input;
 mod model;
@@ -26,6 +27,7 @@ use bevy::{
 use camera::{CameraMode, spawn_camera, update_camera};
 use content::Content;
 use control::{ControlSettings, apply_commands, setup_control};
+use fast_forward::{FastForwardSettings, STEPS_PER_FRAME};
 use graphics::{desert_texture, hex_color};
 use input::GameInput;
 use model::{scene_handle, static_mesh_collision};
@@ -55,8 +57,14 @@ fn asset_root() -> String {
 
 fn main() {
     let content = Content::load().unwrap_or_else(|error| panic!("{error}"));
-    let screenshot_settings =
+    let mut screenshot_settings =
         ScreenshotSettings::from_args().unwrap_or_else(|error| panic!("{error}"));
+    let fast_forward = FastForwardSettings::from_args();
+    if fast_forward.enabled {
+        // Fast-forward is intended for automated tests. Using the schedule
+        // runner without winit is what removes the real-time frame pacing.
+        screenshot_settings.headless = true;
+    }
     let control_settings = ControlSettings::from_args().unwrap_or_else(|error| panic!("{error}"));
     let initial_camera = if screenshot_settings.start_chase {
         CameraMode::Chase
@@ -105,9 +113,19 @@ fn main() {
     let mut app = App::new();
     app.add_plugins((default_plugins, PhysicsPlugins::default()));
     if headless {
-        app.add_plugins(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
-            1.0 / 60.0,
-        )));
+        if fast_forward.enabled {
+            // RunMode::Loop { wait: None } is the default. Do not sleep
+            // between frames: each frame will run a batch of fixed ticks.
+            app.add_plugins(ScheduleRunnerPlugin::default());
+            info!(
+                "Fast-forward mode: {} fixed steps per frame at {} Hz, without real-time sleeping",
+                STEPS_PER_FRAME, FIXED_HZ
+            );
+        } else {
+            app.add_plugins(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
+                1.0 / 60.0,
+            )));
+        }
         info!("Headless mode: rendering to an off-screen image");
     }
     app.insert_resource(content.clone())
@@ -123,6 +141,7 @@ fn main() {
         .insert_resource(control_settings)
         .insert_resource(GameInput::default())
         .insert_resource(Time::<Fixed>::from_hz(FIXED_HZ))
+        .insert_resource(fast_forward.time_update_strategy())
         .insert_resource(SubstepCount(2))
         .add_systems(Startup, (setup, setup_control).chain())
         .add_systems(

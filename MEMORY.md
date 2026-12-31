@@ -70,12 +70,18 @@
   image, and supports the same driving, camera, status, screenshot, and quit
   commands. `teleport X Z [YAW]` places the car on the terrain for repeatable
   prop collision and screenshot tests.
+- `--fast-forward` implies headless mode and removes the schedule runner's
+  real-time sleep. It uses Bevy `TimeUpdateStrategy::FixedTimesteps(8)`: each
+  rendered frame runs eight ordinary 120 Hz ticks, preserving the physics dt.
+  Commands are applied between batches; screenshot delays still count rendered
+  frames. Parsing and an exact fixed-step batch regression are in
+  `src/fast_forward.rs`.
 - Blender sources: `assets/blender/`; runtime models: `assets/models/`.
   Authoring and coordinate conventions are in `assets/blender/README.md`.
 
 ## Validation
 
-- `cargo test` (29 tests), including base vehicle/rock JSON and referenced asset
+- `cargo test` (31 tests), including base vehicle/rock JSON and referenced asset
   checks, exact static triangle-mesh collision selection, welded soft-body
   construction, impact response, bounded/static settling,
   suspension contact, slope-damper, landing, tire-basis, forward/reverse
@@ -98,6 +104,10 @@
 - No-display headless runs (`DISPLAY` and `WAYLAND_DISPLAY` unset) verified both
   automatic PNG capture and scripted throttle/steering, status, camera switching,
   socket screenshot, and clean quit. The HUD and vehicle rendered correctly.
+- Fast-forward socket validation drove about 122 m in two wall-clock seconds,
+  versus about 7.4 m in the equivalent normal-headless run, and exited cleanly.
+  Automatic fast-forward PNG capture also succeeded. The new Bevy scheduling
+  test verifies exact fixed-step batches and unchanged 120 Hz timestep.
 - Xvfb windowed presentation was not a reliable fallback in this environment
   (Vulkan reported no DRI3 support and the GL backend found no adapter). Use the
   no-display `--headless` path for automated rendering tests.

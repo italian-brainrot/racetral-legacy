@@ -68,6 +68,8 @@ impl ScreenshotSettings {
         while let Some(argument) = args.next() {
             match argument.as_str() {
                 "--headless" => settings.headless = true,
+                // Parsed by `fast_forward::FastForwardSettings`.
+                "--fast-forward" => {}
                 "--screenshot" => {
                     settings.auto_capture = true;
                     settings.exit_after_capture = true;

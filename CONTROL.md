@@ -19,6 +19,29 @@ same scene and HUD into a 1280×720 off-screen GPU image, and uses the same
 physics and socket commands as interactive mode. It is not a physics-only mode:
 the `screenshot` command and `--screenshot-path` still perform GPU readback.
 
+### Fast-forward gameplay tests
+
+Add `--fast-forward` to run gameplay without waiting for real time. The flag
+implies `--headless`, so this is a complete windowless test launch:
+
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- \
+  --fast-forward --control-socket /tmp/racetral.sock
+```
+
+Fast-forward executes eight ordinary 120 Hz fixed steps per rendered frame and
+removes the headless runner's sleep. It does **not** multiply the fixed `dt`:
+vehicle forces, suspension, contacts, and soft-body integration use the same
+1/120 s step as normal gameplay. Commands are applied between batches, and the
+runner still renders the off-screen scene, so wall-clock throughput depends on
+simulation and GPU work rather than a real-time target.
+
+`--screenshot-delay` remains a count of rendered frames. In fast-forward mode,
+one such frame advances 8/120 = 1/15 simulated seconds (apart from Bevy's
+zero-delta initialization frame), so reduce the delay when a capture should
+happen after a particular amount of simulated driving. Socket screenshots and
+`quit` work the same as in normal headless mode.
+
 For a single automatic capture with no window and no control client:
 
 ```sh
@@ -26,6 +49,11 @@ env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- \
   --headless --chase --screenshot-delay 120 \
   --screenshot-path /tmp/racetral.png
 ```
+
+The same capture options can be combined with `--fast-forward`. Choose a delay
+appropriate for the desired amount of simulated driving. As in normal headless
+mode, allow a few frames for shader/asset warmup; very early automatic captures
+can be blank while the renderer is still initializing.
 
 For a driving test, start the headless socket command above and then use the
 client commands below, finishing with `quit`.

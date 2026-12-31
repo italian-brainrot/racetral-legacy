@@ -23,6 +23,18 @@ Controls:
 The default camera is a centered cockpit view. The slightly offset chase camera
 is intended for inspecting the model and tuning the suspension.
 
+For automated gameplay tests, `--fast-forward` runs the simulation without
+real-time frame pacing. It implies `--headless`, uses the same 120 Hz fixed
+physics timestep, and executes fixed-step batches instead of making physics
+wait for wall-clock time:
+
+```sh
+cargo run -- --fast-forward --control-socket /tmp/racetral.sock
+```
+
+Normal launches and `--headless` without this flag retain real-time behavior.
+See `CONTROL.md` for socket-driven fast-forward tests and screenshot timing.
+
 ## Current milestone
 
 - Fixed-step rigid-body chassis with four raycast suspension struts
@@ -55,10 +67,15 @@ cargo clippy --all-targets -- -D warnings
 # Windowless driving/screenshot smoke test (see CONTROL.md):
 env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --headless \
   --chase --screenshot-delay 120 --screenshot-path /tmp/racetral.png
+# Uncapped fixed-step gameplay test (fast-forward implies --headless):
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run -- --fast-forward \
+  --control-socket /tmp/racetral.sock
 tools/build_blender_assets.sh  # optional: rebuild Blender sources and GLBs
 ```
 
-Physics runs at 120 Hz. The chassis uses Avian for collision and spatial queries;
+Physics runs at 120 Hz. `--fast-forward` batches exact fixed steps and removes
+only the test runner's real-time sleep; it never increases the physics `dt`.
+The chassis uses Avian for collision and spatial queries;
 the tire and suspension model is implemented in `src/vehicle.rs` so it can be
 replaced or extended independently of rendering. Static map props use Avian's
 mesh hierarchy collider constructor so their imported triangles, rather than a
