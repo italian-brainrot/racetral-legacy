@@ -13,8 +13,9 @@
 - `Paint_Body` and `Paint_Accent` Blender materials are overridden by JSON
   colours. Imported body meshes are cloned per vehicle for soft-body deformation.
 - Free roam only; no AI or race modes yet. First-person is the default camera;
-  chase view is available with C or `--chase` and is slightly offset for model
-  inspection.
+  chase view is available with C or `--chase`. The chase camera is centered
+  behind a yaw-only heading, uses frame-rate-independent damped follow, keeps
+  the world horizon upright during chassis rolls/flips, and wraps with the map.
 - Suspension rays count as grounded only within actual wheel reach (rest length
   + travel + radius); the small triangle-edge ray margin never applies force.
   Damper velocity is
@@ -43,8 +44,9 @@
 
 ## Validation
 
-- `cargo test` (15 tests), including base vehicle JSON, referenced asset checks,
-  and suspension contact, slope-damper, landing, and tire-basis regressions.
+- `cargo test` (20 tests), including base vehicle JSON, referenced asset checks,
+  suspension contact, slope-damper, landing, tire-basis, and chase-camera
+  centering, roll, damping, and map-wrap regressions.
 - `cargo clippy --all-targets -- -D warnings`.
 - Blender rebuild and generic export helper verified; linked library paths and
   asset-marked collections checked by reopening the vehicle `.blend`.
@@ -57,8 +59,9 @@
 - Xvfb windowed presentation was not a reliable fallback in this environment
   (Vulkan reported no DRI3 support and the GL backend found no adapter). Use the
   no-display `--headless` path for automated rendering tests.
-- In-engine first-person and three-quarter chase screenshots verified the
-  Blender body, shared fixtures, shared wheels, and JSON paint overrides.
+- In-engine first-person and chase screenshots verified the Blender body,
+  shared fixtures, shared wheels, and JSON paint overrides. The revised chase
+  camera was also checked with automatic and scripted-driving headless captures.
 
 ## Next physics/graphics work
 
