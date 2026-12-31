@@ -2,7 +2,7 @@
 
 A modern reimagining of 1nsane, built with Bevy and Avian. This first milestone
 is a single-player free-roam prototype with one data-driven off-road pickup and
-one seamless desert map.
+two seamless maps: rolling desert dunes and a flat asphalt grid map.
 
 ## Run
 
@@ -62,6 +62,8 @@ screenshot timing.
 - Four Blender-authored rock variants with exact model-derived triangle collision
 - Periodic 3×3 terrain and static-prop tiles with matching collision, seamless
   ramps, and small-map fog coverage
+- Data-driven dirt/asphalt surfaces with map grip multipliers and procedural
+  desert or repeating asphalt-grid materials; Grid Map is completely flat
 - Model-derived inertia/center of mass and center-of-mass-correct point velocities
 - First-person and chase cameras, speed/gear HUD, and minimap
 - In-engine GPU screenshot capture, including windowless `--headless` capture

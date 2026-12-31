@@ -7,7 +7,7 @@ use bevy::{
 };
 
 use crate::{
-    content::{ContentCatalog, MapDefinition, VehicleDefinition},
+    content::{ContentCatalog, MapDefinition, TerrainTexture, VehicleDefinition},
     graphics::hex_color,
     terrain::{height_at, normal_at},
 };
@@ -215,11 +215,16 @@ fn vehicle_preview_texture(vehicle: &VehicleDefinition) -> Image {
 pub fn map_preview_texture(map: &MapDefinition, size: usize) -> Image {
     let size = size.max(32);
     let mut data = vec![0_u8; size * size * 4];
-    let sand = mix(
-        color_bytes(hex_color(&map.fog_color)),
-        [170, 105, 65, 255],
-        0.22,
-    );
+    let asphalt = map.surface.texture() == TerrainTexture::AsphaltGrid;
+    let sand = if asphalt {
+        [96, 103, 108, 255]
+    } else {
+        mix(
+            color_bytes(hex_color(&map.fog_color)),
+            [170, 105, 65, 255],
+            0.22,
+        )
+    };
     let sky = color_bytes(hex_color(&map.sky_color));
     let light = Vec3::new(-0.45, 0.82, -0.35).normalize();
     let height_range = (map.terrain.dune_height + map.terrain.roughness).max(0.1);
@@ -228,6 +233,20 @@ pub fn map_preview_texture(map: &MapDefinition, size: usize) -> Image {
         let world_z = (y as f32 + 0.5) / size as f32 * map.size - map.size * 0.5;
         for x in 0..size {
             let world_x = (x as f32 + 0.5) / size as f32 * map.size - map.size * 0.5;
+            if asphalt {
+                // A thumbnail cannot show 64 physical grid cells clearly at
+                // 256 px, so use a readable schematic overlay with the same
+                // asphalt palette as the in-world material.
+                let grid_step = (size / 8).max(1);
+                let grid_line = x % grid_step == 0 || y % grid_step == 0;
+                let color = if grid_line {
+                    [174, 180, 181, 255]
+                } else {
+                    shade(sand, 0.90 + ((x * 17 + y * 31) % 11) as f32 / 55.0)
+                };
+                set_pixel(&mut data, size, x as i32, y as i32, color);
+                continue;
+            }
             let height = height_at(map, world_x, world_z);
             let normal = normal_at(map, world_x, world_z);
             let diffuse = normal.dot(light).clamp(0.0, 1.0);

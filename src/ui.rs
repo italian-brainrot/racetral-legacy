@@ -7,7 +7,7 @@ use bevy::{
 };
 
 use crate::{
-    content::{Content, MapDefinition},
+    content::{Content, MapDefinition, TerrainTexture},
     terrain::height_at,
     vehicle::Vehicle,
 };
@@ -84,7 +84,14 @@ pub fn spawn_hud(commands: &mut Commands, images: &mut Assets<Image>, content: &
                     ..default()
                 },
             ));
-            parent.spawn((text("N  /  DIRT", 13.0, accent), HudTextKind::Gear));
+            parent.spawn((
+                text(
+                    &format!("N  /  {}", content.map.surface.kind.label()),
+                    13.0,
+                    accent,
+                ),
+                HudTextKind::Gear,
+            ));
         });
 
     commands
@@ -125,7 +132,11 @@ pub fn spawn_hud(commands: &mut Commands, images: &mut Assets<Image>, content: &
                     ));
                 });
             parent.spawn((
-                text("SURFACE: DIRT", 10.0, muted),
+                text(
+                    &format!("SURFACE: {}", content.map.surface.kind.label()),
+                    10.0,
+                    muted,
+                ),
                 HudTextKind::Surface,
                 Node {
                     position_type: PositionType::Absolute,
@@ -187,12 +198,14 @@ pub fn update_hud(
                 };
                 let surface = match vehicle.surface {
                     crate::vehicle::Surface::Dirt => "DIRT",
+                    crate::vehicle::Surface::Asphalt => "ASPHALT",
                     crate::vehicle::Surface::Rock => "ROCK",
                 };
                 format!("{gear}  /  {surface}")
             }
             HudTextKind::Surface => match vehicle.surface {
                 crate::vehicle::Surface::Dirt => "SURFACE: DIRT".into(),
+                crate::vehicle::Surface::Asphalt => "SURFACE: ASPHALT".into(),
                 crate::vehicle::Surface::Rock => "SURFACE: ROCK".into(),
             },
         };
@@ -207,6 +220,7 @@ pub fn update_hud(
 
 fn minimap_texture(map: &MapDefinition) -> Image {
     const SIZE: usize = 160;
+    let asphalt = map.surface.texture() == TerrainTexture::AsphaltGrid;
     let mut data = vec![0_u8; SIZE * SIZE * 4];
     for y in 0..SIZE {
         for x in 0..SIZE {
@@ -214,10 +228,18 @@ fn minimap_texture(map: &MapDefinition) -> Image {
             let world_z = (y as f32 + 0.5) / SIZE as f32 * map.size - map.size * 0.5;
             let height = height_at(map, world_x, world_z);
             let shade = (0.80 + height * 0.025).clamp(0.60, 1.05);
+            let grid_line = asphalt && (x % 20 == 0 || y % 20 == 0);
+            let (red, green, blue) = if grid_line {
+                (174.0, 180.0, 181.0)
+            } else if asphalt {
+                (105.0 * shade, 111.0 * shade, 115.0 * shade)
+            } else {
+                (181.0 * shade, 111.0 * shade, 67.0 * shade)
+            };
             let offset = (y * SIZE + x) * 4;
-            data[offset] = (181.0 * shade).clamp(0.0, 255.0) as u8;
-            data[offset + 1] = (111.0 * shade).clamp(0.0, 255.0) as u8;
-            data[offset + 2] = (67.0 * shade).clamp(0.0, 255.0) as u8;
+            data[offset] = red.clamp(0.0, 255.0) as u8;
+            data[offset + 1] = green.clamp(0.0, 255.0) as u8;
+            data[offset + 2] = blue.clamp(0.0, 255.0) as u8;
             data[offset + 3] = 255;
         }
     }

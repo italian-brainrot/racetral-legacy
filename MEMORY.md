@@ -10,6 +10,12 @@
   (`vehicles` and `maps` arrays); legacy singular `vehicle`/`map` fields remain
   accepted. `Content` is the active gameplay selection and changes only when
   free roam starts. Menu browsing does not spawn or mutate the world.
+- Map JSON may include a `surface` block (`kind`, `grip_multiplier`, optional
+  `texture`, and optional `texture_tile_size`). It defaults to legacy dirt
+  behavior. `grid_map` is a completely flat 320 m asphalt map with a seamless
+  5 m procedural grid texture and 1.35 tire-grip multiplier; `red_dunes` keeps
+  its original desert material and grip. Surface labels, generated previews,
+  and minimap colors follow the active map.
 - `--skip-menu` (alias `--free-roam`) bypasses the menu for existing automation.
   Headless menu and gameplay screenshots both use the same off-screen render
   target.
@@ -115,8 +121,10 @@
 
 ## Validation
 
-- `cargo test` (43 tests), including menu button activation, grid flow,
-  generated previews, menu/catalog selection and legacy manifest checks, base
+- `cargo test` (47 tests), including menu button activation, grid flow,
+  generated previews, menu/catalog selection and legacy manifest checks,
+  backward-compatible surface presets, flat Grid Map heights/normals, asphalt
+  texture contrast, and map grip multipliers, base
   vehicle/rock JSON and referenced asset checks, exact static
   triangle-mesh collision selection, welded soft-body
   construction, impact response, bounded/static settling,
@@ -142,6 +150,11 @@
   x with sustained speed and grounded suspension. Chase and first-person GPU
   captures showed continuous terrain on both sides; a temporary edge rock also
   exercised copied static-prop collision and was removed afterward.
+- Grid Map socket validation selected `grid_map` through the guided menu,
+  drove at flat y≈1.04, displayed `ASPHALT` in the HUD, and wrapped from x=154
+  to negative x with continuous terrain. GPU captures verified the gray asphalt,
+  repeating light grid lines, first-person/chase views, minimap, and the Grid
+  Map menu thumbnail; both test processes exited cleanly.
 - No-display headless runs (`DISPLAY` and `WAYLAND_DISPLAY` unset) verified both
   automatic PNG capture and scripted throttle/steering, status, camera switching,
   socket screenshot, and clean quit. The HUD and vehicle rendered correctly.

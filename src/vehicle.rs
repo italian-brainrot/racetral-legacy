@@ -10,7 +10,7 @@ use bevy::{
 };
 
 use crate::{
-    content::{FixtureDefinition, VehicleDefinition},
+    content::{Content, FixtureDefinition, SurfaceType, VehicleDefinition},
     graphics::{hex_color, material},
     input::GameInput,
     model::scene_handle,
@@ -177,6 +177,7 @@ fn aerodynamic_drag_force(velocity: Vec3, coefficient: f32) -> Vec3 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Dirt,
+    Asphalt,
     Rock,
 }
 
@@ -631,6 +632,7 @@ pub fn vehicle_physics(
     colliders: Query<(Entity, &ColliderOf)>,
     keyboard: Res<GameInput>,
     time: Res<Time<Fixed>>,
+    content: Res<Content>,
 ) {
     let dt = time.delta_secs().clamp(0.001, 0.05);
     let throttle_axis = keyboard.throttle_axis();
@@ -642,6 +644,7 @@ pub fn vehicle_physics(
 
     for (entity, mut forces, mut vehicle) in &mut vehicles {
         let definition = vehicle.definition.clone();
+        let tire_friction = effective_tire_friction(&definition, &content.map);
         let position = forces.position();
         let rotation = forces.rotation();
         let linear_velocity = forces.linear_velocity();
@@ -651,7 +654,10 @@ pub fn vehicle_physics(
         let forward_speed = linear_velocity.dot(forward);
         vehicle.forward_speed = forward_speed;
         vehicle.speed = linear_velocity.length();
-        vehicle.surface = Surface::Dirt;
+        vehicle.surface = match content.map.surface.kind {
+            SurfaceType::Dirt => Surface::Dirt,
+            SurfaceType::Asphalt => Surface::Asphalt,
+        };
         vehicle.handbrake = handbrake;
         vehicle.impact_cooldown = (vehicle.impact_cooldown - dt).max(0.0);
 
@@ -746,17 +752,17 @@ pub fn vehicle_physics(
             let slip_ratio = (rolling_speed - wheel_forward_speed)
                 / (2.0 + wheel_forward_speed.abs() * 0.12).max(2.0);
             let mut longitudinal =
-                (slip_ratio * 10.0).clamp(-1.0, 1.0) * definition.tire_friction * normal_force;
+                (slip_ratio * 10.0).clamp(-1.0, 1.0) * tire_friction * normal_force;
             let lateral_grip = if handbrake && index >= 2 { 0.32 } else { 1.0 };
             let mut lateral = (-lateral_speed / (2.0 + wheel_forward_speed.abs() * 0.10))
                 .clamp(-1.0, 1.0)
                 * 7.0
-                * definition.tire_friction
+                * tire_friction
                 * normal_force
                 * lateral_grip;
             // Friction circle: combining full longitudinal and lateral slip
             // cannot exceed the tire's available grip.
-            let max_grip = definition.tire_friction * normal_force;
+            let max_grip = tire_friction * normal_force;
             let combined = (longitudinal * longitudinal + lateral * lateral).sqrt();
             if combined > max_grip && combined > 0.001 {
                 let scale = max_grip / combined;
@@ -825,6 +831,13 @@ pub fn vehicle_physics(
             vehicle.impact_cooldown = 0.22;
         }
     }
+}
+
+fn effective_tire_friction(
+    definition: &VehicleDefinition,
+    map: &crate::content::MapDefinition,
+) -> f32 {
+    definition.tire_friction * map.surface.grip_multiplier
 }
 
 pub fn update_wheel_visuals(
@@ -1062,6 +1075,22 @@ mod tests {
         assert_eq!(
             metadata_flag(r#"{"asset_type":"fixture"}"#, "collision"),
             None
+        );
+    }
+
+    #[test]
+    fn asphalt_map_increases_tire_grip_without_changing_the_vehicle() {
+        let catalog = crate::content::ContentCatalog::load().unwrap();
+        let definition = catalog.vehicle("dune_rattler").unwrap();
+        let dirt = catalog.map("red_dunes").unwrap();
+        let asphalt = catalog.map("grid_map").unwrap();
+        assert_eq!(
+            effective_tire_friction(definition, dirt),
+            definition.tire_friction
+        );
+        assert!(
+            effective_tire_friction(definition, asphalt)
+                > effective_tire_friction(definition, dirt)
         );
     }
 

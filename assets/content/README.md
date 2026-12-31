@@ -6,7 +6,7 @@ The base game content is loaded from ordinary JSON files at startup.
 ```json
 {
   "vehicles": ["vehicles/dune_rattler.json"],
-  "maps": ["maps/red_dunes.json"]
+  "maps": ["maps/red_dunes.json", "maps/grid_map.json"]
 }
 ```
 
@@ -63,6 +63,37 @@ shortened enough to keep the finite 3×3 render set covering the visible range.
 The vehicle spawn offset is added to the map spawn when placing the first car.
 The selected vehicle and map are applied when **Start free roam** is pressed on
 the review screen; browsing the menu does not alter gameplay.
+
+### Map surfaces
+
+Every map has an optional `surface` block. Existing maps default to dirt with
+the original desert texture and a grip multiplier of `1.0`. A surface can select
+its physics and rendering preset independently:
+
+```json
+"surface": {
+  "kind": "asphalt",
+  "grip_multiplier": 1.35,
+  "texture": "asphalt_grid",
+  "texture_tile_size": 5.0
+}
+```
+
+- `kind` is `dirt` or `asphalt`. It controls the HUD surface label and the
+  default texture preset.
+- `grip_multiplier` multiplies the selected vehicle's `tire_friction` for
+  longitudinal force, lateral force, and the friction circle. `1.0` is the
+  vehicle's baseline grip; `0.0` is allowed for a low-grip mod surface.
+- `texture` is `desert` or `asphalt_grid`. If omitted, `kind` chooses the
+  corresponding preset.
+- `texture_tile_size` is the desired world-space size of one repeating texture
+  tile in metres. If omitted, legacy behavior uses 64 repeats across the map.
+  Explicit values are rounded to a whole number of repeats so periodic map
+  edges retain the same texture phase.
+
+`maps/grid_map.json` is a completely flat, seamless 320 m grid map with no
+ramps or rocks. Its asphalt uses a 5 m grid texture and 1.35 grip multiplier.
+The terrain height and collision mesh remain at the authored `base_height`.
 
 A map can optionally set `preview` to a PNG relative to `assets/`. If omitted,
 the menu generates a shaded-relief thumbnail from `height_at`, including the

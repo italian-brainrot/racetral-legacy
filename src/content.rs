@@ -391,10 +391,86 @@ pub struct MapDefinition {
     pub fog_color: String,
     pub sun_color: String,
     pub terrain: TerrainDefinition,
+    /// Surface physics and rendering are map data, so mods can add asphalt
+    /// without changing the vehicle or the terrain builder.
+    #[serde(default)]
+    pub surface: SurfaceDefinition,
     #[serde(default)]
     pub ramps: Vec<RampDefinition>,
     #[serde(default)]
     pub rocks: Vec<RockDefinition>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceType {
+    #[default]
+    Dirt,
+    Asphalt,
+}
+
+impl SurfaceType {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dirt => "DIRT",
+            Self::Asphalt => "ASPHALT",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainTexture {
+    #[default]
+    Desert,
+    AsphaltGrid,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct SurfaceDefinition {
+    #[serde(default)]
+    pub kind: SurfaceType,
+    /// Multiplier applied to the vehicle's tire friction on this surface.
+    #[serde(default = "default_surface_grip_multiplier")]
+    pub grip_multiplier: f32,
+    /// Optional rendering preset. If omitted, the surface kind selects the
+    /// appropriate preset (desert dirt or asphalt grid).
+    #[serde(default)]
+    pub texture: Option<TerrainTexture>,
+    /// World-space metres per repeating texture tile. If omitted, legacy maps
+    /// retain 64 repeats across the map. Explicit values are rounded to a
+    /// whole number of repeats so the periodic texture meets at map seams.
+    #[serde(default)]
+    pub texture_tile_size: Option<f32>,
+}
+
+impl Default for SurfaceDefinition {
+    fn default() -> Self {
+        Self {
+            kind: SurfaceType::Dirt,
+            grip_multiplier: default_surface_grip_multiplier(),
+            texture: None,
+            texture_tile_size: None,
+        }
+    }
+}
+
+impl SurfaceDefinition {
+    pub fn texture(&self) -> TerrainTexture {
+        self.texture.unwrap_or(match self.kind {
+            SurfaceType::Dirt => TerrainTexture::Desert,
+            SurfaceType::Asphalt => TerrainTexture::AsphaltGrid,
+        })
+    }
+
+    pub fn texture_repeats(&self, map_size: f32) -> f32 {
+        self.texture_tile_size
+            .map_or(64.0, |tile_size| (map_size / tile_size).round().max(1.0))
+    }
+}
+
+fn default_surface_grip_multiplier() -> f32 {
+    1.0
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -437,6 +513,18 @@ impl MapDefinition {
             || self.terrain.flat_spawn_radius >= self.size * 0.45
         {
             return Err("map flat spawn radius is outside the usable range".into());
+        }
+        if !self.surface.grip_multiplier.is_finite() || self.surface.grip_multiplier < 0.0 {
+            return Err("map surface grip multiplier must be finite and non-negative".into());
+        }
+        if let Some(tile_size) = self.surface.texture_tile_size {
+            if !tile_size.is_finite() || tile_size <= 0.0 {
+                return Err("map surface texture tile size must be finite and positive".into());
+            }
+            let repeats = self.size / tile_size;
+            if !repeats.is_finite() || repeats > 4096.0 {
+                return Err("map surface texture repeats are outside the usable range".into());
+            }
         }
         for ramp in &self.ramps {
             if ramp.size[0] <= 0.0
@@ -499,6 +587,7 @@ mod tests {
                 roughness: 0.0,
                 flat_spawn_radius: 1.0,
             },
+            surface: SurfaceDefinition::default(),
             ramps: vec![],
             rocks: vec![],
         };
@@ -527,6 +616,23 @@ mod tests {
         .unwrap();
         assert_eq!(catalog.vehicle_paths().unwrap().len(), 2);
         assert_eq!(catalog.map_paths().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn surface_defaults_and_asphalt_presets_are_backward_compatible() {
+        let legacy: SurfaceDefinition = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.kind, SurfaceType::Dirt);
+        assert_eq!(legacy.grip_multiplier, 1.0);
+        assert_eq!(legacy.texture(), TerrainTexture::Desert);
+        assert_eq!(legacy.texture_repeats(320.0), 64.0);
+
+        let asphalt: SurfaceDefinition = serde_json::from_str(
+            r#"{"kind":"asphalt","grip_multiplier":1.35,"texture_tile_size":5.0}"#,
+        )
+        .unwrap();
+        assert_eq!(asphalt.kind, SurfaceType::Asphalt);
+        assert_eq!(asphalt.texture(), TerrainTexture::AsphaltGrid);
+        assert_eq!(asphalt.texture_repeats(320.0), 64.0);
     }
 
     #[test]

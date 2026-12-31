@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 
 use bevy::{asset::RenderAssetUsages, prelude::*, render::render_resource::PrimitiveTopology};
 
-use crate::content::{MapDefinition, RampDefinition};
+use crate::content::{MapDefinition, RampDefinition, TerrainTexture};
 
 /// Height is deliberately analytic as well as meshed. It is useful for spawn
 /// placement, minimaps, and content tools; collision itself uses the mesh so
@@ -109,6 +109,9 @@ pub fn build_terrain(map: &MapDefinition) -> TerrainGeometry {
     let resolution = map.grid_resolution as usize;
     let step = map.size / resolution as f32;
     let half = map.size * 0.5;
+    // Keep the legacy 64 repeats for old maps, while allowing a map to choose
+    // a world-space tile size. Whole repeats are important at periodic seams.
+    let texture_repeats = map.surface.texture_repeats(map.size);
     let row_length = resolution + 1;
     let mut vertices = Vec::with_capacity(row_length * row_length);
     let mut normals = Vec::with_capacity(vertices.capacity());
@@ -125,15 +128,23 @@ pub fn build_terrain(map: &MapDefinition) -> TerrainGeometry {
             normals.push([normal.x, normal.y, normal.z]);
             // Repeating UVs let a small procedural texture provide close-up
             // detail without making the collision mesh more dense.
-            uvs.push([x / map.size * 64.0, z / map.size * 64.0]);
+            uvs.push([
+                x / map.size * texture_repeats,
+                z / map.size * texture_repeats,
+            ]);
             let grain = terrain_grain(map, x, z);
             let height_tint = (y * 0.018).clamp(-0.08, 0.08);
-            colors.push([
-                (0.98 * grain + height_tint).min(1.0),
-                (0.88 * grain + height_tint).min(1.0),
-                (0.76 * grain + height_tint).min(1.0),
-                1.0,
-            ]);
+            colors.push(match map.surface.texture() {
+                TerrainTexture::Desert => [
+                    (0.98 * grain + height_tint).min(1.0),
+                    (0.88 * grain + height_tint).min(1.0),
+                    (0.76 * grain + height_tint).min(1.0),
+                    1.0,
+                ],
+                // The asphalt texture already contains its colour. Keep the
+                // vertex tint neutral instead of multiplying it by sand.
+                TerrainTexture::AsphaltGrid => [grain, grain, grain, 1.0],
+            });
         }
     }
 
@@ -178,7 +189,7 @@ pub fn build_terrain(map: &MapDefinition) -> TerrainGeometry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::{MapDefinition, TerrainDefinition};
+    use crate::content::{MapDefinition, SurfaceType, TerrainDefinition};
 
     fn test_map() -> MapDefinition {
         MapDefinition {
@@ -198,6 +209,7 @@ mod tests {
                 roughness: 0.2,
                 flat_spawn_radius: 2.0,
             },
+            surface: crate::content::SurfaceDefinition::default(),
             ramps: vec![],
             rocks: vec![],
         }
@@ -259,6 +271,23 @@ mod tests {
                 "Z-edge normals differ at {coordinate}: {z_negative} vs {z_positive}"
             );
         }
+    }
+
+    #[test]
+    fn grid_map_is_completely_flat_with_upward_normals() {
+        let catalog = crate::content::ContentCatalog::load().unwrap();
+        let map = catalog.map("grid_map").expect("grid map should be listed");
+        for (x, z) in [
+            (0.0, 0.0),
+            (-map.size * 0.5, -map.size * 0.5),
+            (map.size * 0.5, map.size * 0.5),
+            (17.0, -93.0),
+        ] {
+            assert_eq!(height_at(map, x, z), 0.0);
+            assert_eq!(normal_at(map, x, z), Vec3::Y);
+        }
+        assert_eq!(map.surface.kind, SurfaceType::Asphalt);
+        assert!(map.surface.grip_multiplier > 1.0);
     }
 
     #[test]

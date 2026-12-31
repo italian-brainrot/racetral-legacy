@@ -1,0 +1,25 @@
+{
+  "id": "grid_map",
+  "name": "Grid Map",
+  "size": 320.0,
+  "grid_resolution": 64,
+  "seed": 0,
+  "spawn": [0.0, 0.0],
+  "sky_color": "#9fb4c2",
+  "fog_color": "#aab4b8",
+  "sun_color": "#fff7e8",
+  "surface": {
+    "kind": "asphalt",
+    "grip_multiplier": 1.35,
+    "texture": "asphalt_grid",
+    "texture_tile_size": 5.0
+  },
+  "terrain": {
+    "base_height": 0.0,
+    "dune_height": 0.0,
+    "roughness": 0.0,
+    "flat_spawn_radius": 0.0
+  },
+  "ramps": [],
+  "rocks": []
+}

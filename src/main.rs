@@ -30,7 +30,7 @@ use camera::{CameraMode, spawn_camera, update_camera};
 use content::{Content, ContentCatalog};
 use control::{ControlSettings, apply_commands, setup_control};
 use fast_forward::{FastForwardSettings, STEPS_PER_FRAME};
-use graphics::{desert_texture, hex_color};
+use graphics::{hex_color, terrain_texture};
 use input::GameInput;
 use menu::{FreeRoamSelection, MenuCamera, MenuRoot, MenuScreen, MenuState};
 use model::{scene_handle, static_mesh_collision};
@@ -323,8 +323,11 @@ fn spawn_world(
     let geometry = build_terrain(map);
     let terrain_material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
-        base_color_texture: Some(images.add(desert_texture())),
-        perceptual_roughness: 0.98,
+        base_color_texture: Some(images.add(terrain_texture(&map.surface))),
+        perceptual_roughness: match map.surface.texture() {
+            content::TerrainTexture::Desert => 0.98,
+            content::TerrainTexture::AsphaltGrid => 0.76,
+        },
         ..default()
     });
     let terrain_collider = Collider::trimesh(geometry.vertices.clone(), geometry.indices.clone());
@@ -392,7 +395,7 @@ fn spawn_world(
             ..default()
         },
         Transform::from_xyz(35.0, 55.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
-        Name::new("Desert sun"),
+        Name::new("Map sun"),
     ));
 
     let spawn_x = map.spawn[0] + content.vehicle.spawn[0];

@@ -5,6 +5,16 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
+use crate::content::{SurfaceDefinition, TerrainTexture};
+
+/// Select the procedural material preset authored by a map's surface block.
+pub fn terrain_texture(surface: &SurfaceDefinition) -> Image {
+    match surface.texture() {
+        TerrainTexture::Desert => desert_texture(),
+        TerrainTexture::AsphaltGrid => asphalt_grid_texture(),
+    }
+}
+
 pub fn hex_color(hex: &str) -> Color {
     Srgba::hex(hex.trim_start_matches('#'))
         .map(Into::into)
@@ -49,6 +59,69 @@ pub fn desert_texture() -> Image {
             data[offset] = (205.0 * shade).clamp(0.0, 255.0) as u8;
             data[offset + 1] = (137.0 * shade).clamp(0.0, 255.0) as u8;
             data[offset + 2] = (86.0 * shade).clamp(0.0, 255.0) as u8;
+            data[offset + 3] = 255;
+        }
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: SIZE as u32,
+            height: SIZE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        anisotropy_clamp: 8,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
+/// A seamless, tileable asphalt square with a light grid line on each tile
+/// boundary. The line is split across the texture edge, so repeating it does
+/// not produce a double-width seam. Fine value noise keeps the asphalt from
+/// looking like a flat untextured plane.
+pub fn asphalt_grid_texture() -> Image {
+    const SIZE: usize = 256;
+    let mut data = vec![0_u8; SIZE * SIZE * 4];
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let u = x as f32 / SIZE as f32;
+            let v = y as f32 / SIZE as f32;
+            let noise = value_noise(u, v, 16) * 0.50
+                + value_noise(u, v, 48) * 0.32
+                + value_noise(u, v, 128) * 0.18;
+            let grain = (hash01((x as u32) * 7919 + (y as u32) * 104729) - 0.5) * 0.08;
+            let asphalt_shade = (0.80 + noise * 0.28 + grain).clamp(0.55, 1.15);
+            let mut rgb = [
+                72.0 * asphalt_shade,
+                77.0 * asphalt_shade,
+                81.0 * asphalt_shade,
+            ];
+
+            // Distance to the nearest wrapped tile edge. Both sides of an
+            // edge are shaded, making one continuous line when repeated.
+            let edge_x = (x as f32 + 0.5).min(SIZE as f32 - x as f32 - 0.5);
+            let edge_y = (y as f32 + 0.5).min(SIZE as f32 - y as f32 - 0.5);
+            let line_distance = edge_x.min(edge_y);
+            let line_strength = (1.0 - line_distance / 2.5).clamp(0.0, 1.0) * 0.88;
+            if line_strength > 0.0 {
+                let line = [184.0, 188.0, 187.0];
+                for channel in 0..3 {
+                    rgb[channel] =
+                        rgb[channel] * (1.0 - line_strength) + line[channel] * line_strength;
+                }
+            }
+
+            let offset = (y * SIZE + x) * 4;
+            data[offset] = rgb[0].round().clamp(0.0, 255.0) as u8;
+            data[offset + 1] = rgb[1].round().clamp(0.0, 255.0) as u8;
+            data[offset + 2] = rgb[2].round().clamp(0.0, 255.0) as u8;
             data[offset + 3] = 255;
         }
     }
@@ -142,5 +215,19 @@ mod tests {
         let image = desert_texture();
         assert_eq!(image.texture_descriptor.size.width, 256);
         assert!(image.data.as_ref().is_some_and(|data| data.len() > 1000));
+    }
+
+    #[test]
+    fn asphalt_grid_has_dark_pavement_and_light_lines() {
+        let image = asphalt_grid_texture();
+        let data = image.data.as_ref().unwrap();
+        let mut darkest = 255_u8;
+        let mut lightest = 0_u8;
+        for pixel in data.as_chunks::<4>().0 {
+            darkest = darkest.min(pixel[0]);
+            lightest = lightest.max(pixel[0]);
+        }
+        assert!(lightest > darkest + 60, "grid lines should be visible");
+        assert_eq!(image.texture_descriptor.size.width, 256);
     }
 }
