@@ -16,7 +16,8 @@
   chase view is available with C or `--chase` and is slightly offset for model
   inspection.
 - Suspension rays count as grounded only within actual wheel reach (rest length
-  + travel + radius, plus a small triangle-edge tolerance). Damper velocity is
+  + travel + radius); the small triangle-edge ray margin never applies force.
+  Damper velocity is
   projected from mount velocity onto the hit normal and ray, accounting for terrain
   motion instead of treating chassis vertical velocity as compression. Tire forces
   use a basis projected onto the hit surface. `vehicle_physics` uses `Time<Fixed>`.

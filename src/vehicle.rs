@@ -17,8 +17,8 @@ use crate::{
 pub const FIXED_HZ: f64 = 120.0;
 const GRAVITY: f32 = 9.81;
 const WHEEL_INERTIA: f32 = 3.8;
-/// A small tolerance for triangle edges; it is not extra suspension travel.
-const SUSPENSION_CONTACT_EPSILON: f32 = 0.02;
+/// A ray-cast margin for triangle edges; never extra suspension travel.
+const SUSPENSION_RAY_MARGIN: f32 = 0.02;
 const MAX_SUSPENSION_VELOCITY: f32 = 40.0;
 
 #[derive(Component)]
@@ -96,7 +96,7 @@ fn sample_suspension(
     let ray_normal = normal.dot(ray_direction);
     if !hit_distance.is_finite()
         || hit_distance < 0.0
-        || hit_distance > max_hit_distance + SUSPENSION_CONTACT_EPSILON
+        || hit_distance > max_hit_distance
         || ray_normal >= -0.001
     {
         return None;
@@ -528,7 +528,7 @@ pub fn vehicle_physics(
             let max_distance = definition.suspension_rest_length
                 + definition.suspension_travel
                 + definition.wheel_radius
-                + SUSPENSION_CONTACT_EPSILON;
+                + SUSPENSION_RAY_MARGIN;
             let hit = spatial_query.cast_ray(mount, ray_direction, max_distance, false, &filter);
             let wheel = &mut wheels[index];
             wheel.steer = if index < 2 { vehicle.steering } else { 0.0 };
@@ -795,7 +795,7 @@ mod tests {
         let beyond_reach = definition.suspension_rest_length
             + definition.suspension_travel
             + definition.wheel_radius
-            + 0.20;
+            + 0.01;
         assert!(
             sample_suspension(
                 &definition,
