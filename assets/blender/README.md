@@ -75,9 +75,43 @@ assembly. The build script exports the body separately from the fixtures; the
 game then instances those same GLBs at runtime.
 
 Fixtures are siblings of the deformable body in the game, not part of its soft
-body mesh. Driving wheels and the spare are separate scene instances; the
-driving wheels are animated by the suspension system. The spare JSON entry uses
-the shared wheel asset with a 90-degree Y rotation and `(0.28, 0.40, 0.40)` scale.
+body mesh. They do, however, contribute rigid model-derived collision shapes.
+Driving wheels and the spare are separate scene instances; the driving wheels
+are animated by the suspension system. The spare JSON entry uses the shared
+wheel asset with a 90-degree Y rotation and `(0.28, 0.40, 0.40)` scale.
+
+## Physics metadata and generated meshes
+
+Every mesh object can carry two Boolean custom properties. They are exported as
+glTF node extras and read by Racetral at runtime:
+
+```python
+obj["racetral_collision"] = True   # contribute a collision shape
+obj["racetral_soft_body"] = True   # simulate this body primitive as a soft body
+```
+
+For a new vehicle, structural body panels should normally have both properties
+set to `True`. Rigid structural parts use `racetral_soft_body = False`; decals,
+lamps, and other non-solid details can use `racetral_collision = False` (and
+usually `racetral_soft_body = False` as well). Fixtures default to rigid but
+solid. Missing metadata defaults to solid body parts and rigid fixtures, so a
+simple new GLB still gets collision without Rust changes.
+
+The runtime uses the imported vertices for both systems:
+
+- Solid body and fixture primitives get convex-hull colliders attached to the
+  same mesh nodes. Planar primitives fall back to their triangle mesh. The
+  temporary JSON `collider_size` box is removed after model collision arrives.
+- Deformable body primitives get a cloned render mesh and a welded particle
+  mesh. Coincident glTF vertices share particles, while the original triangle
+  topology, materials, and node transforms are preserved. The particles are
+  integrated at the fixed physics rate and mapped back through the same node
+  transform for rendering.
+
+This means the roof, cage, bumpers, and other visible parts do not need separate
+hand-written collision dimensions. For concave future models, split the mesh into
+separate convex collision pieces before export; a single hull would incorrectly
+fill open cages and other concavities.
 
 ## Runtime material and JSON contract
 
@@ -98,7 +132,8 @@ A fixture entry supports:
 
 `position`, `rotation` (XYZ Euler radians), and `scale` default to zero, zero,
 and one respectively. `collider_size` is `[width, height, length]` in game
-coordinates and should approximately match the visible chassis.
+coordinates, but is only the temporary loading fallback; generated model
+collision replaces it after the GLB scenes arrive.
 
 See `assets/content/README.md` for the complete content layout and
 `docs/renders/dune_rattler.png` for the current model preview.

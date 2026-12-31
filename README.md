@@ -26,10 +26,12 @@ is intended for inspecting the model and tuning the suspension.
 ## Current milestone
 
 - Fixed-step rigid-body chassis with four raycast suspension struts
+- Model-generated compound convex collision for body panels, roof, cage, and fixtures
+- Welded fixed-step mass-spring soft bodies with world collision and impact response
 - Wheel angular dynamics, tire slip, braking, reverse, and handbrake
 - Blender-authored low-poly buggy with reusable wheel and fixture glTF assets
 - Periodic heightfield terrain with ramps and solid rock colliders
-- Spring-damper visual body deformation and impact feedback
+- Model-derived inertia/center of mass and center-of-mass-correct point velocities
 - First-person and chase cameras, speed/gear HUD, and minimap
 - In-engine GPU screenshot capture, including windowless `--headless` capture
 - Local Unix-socket programmatic driving, camera, screenshot, status, and quit
@@ -56,4 +58,7 @@ tools/build_blender_assets.sh  # optional: rebuild Blender sources and GLBs
 
 Physics runs at 120 Hz. The chassis uses Avian for collision and spatial queries;
 the tire and suspension model is implemented in `src/vehicle.rs` so it can be
-replaced or extended independently of rendering.
+replaced or extended independently of rendering. `src/softbody.rs` integrates
+welded particle meshes in world space and writes their deformation back into
+the imported mesh buffers. Blender object extras control which primitives are
+solid and deformable; see `assets/blender/README.md`.

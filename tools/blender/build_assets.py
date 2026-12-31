@@ -159,9 +159,20 @@ def assign_material(obj, mat) -> None:
         obj.data.materials.append(mat)
 
 
+def physics_flags(obj, *, collision: bool = True, soft_body: bool = False) -> None:
+    """Export the runtime physics contract with the glTF node extras.
+
+    Body objects are switched to soft bodies explicitly by build_vehicle();
+    shared fixtures and wheels remain rigid by default.
+    """
+    obj["racetral_collision"] = collision
+    obj["racetral_soft_body"] = soft_body
+
+
 def finish(obj, target, mat, parent=None, bevel: float = 0.0):
     move_to_collection(obj, target)
     assign_material(obj, mat)
+    physics_flags(obj)
     if parent is not None:
         obj.parent = parent
     if bevel > 0.0 and obj.type == "MESH":
@@ -253,6 +264,7 @@ def mesh_object(name: str, vertices, faces, target, mat, parent=None, bevel: flo
     obj = bpy.data.objects.new(name, mesh)
     target.objects.link(obj)
     assign_material(obj, mat)
+    physics_flags(obj)
     if parent is not None:
         obj.parent = parent
     if bevel > 0.0:
@@ -344,7 +356,9 @@ def text_mesh(
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     bpy.ops.object.convert(target="MESH")
-    return bpy.context.object
+    result = bpy.context.object
+    physics_flags(result)
+    return result
 
 
 def mark_collection(target, description: str) -> None:
@@ -356,7 +370,7 @@ def mark_collection(target, description: str) -> None:
 
 def select_collection(target) -> None:
     bpy.ops.object.select_all(action="DESELECT")
-    objects = list(target.objects)
+    objects = list(target.all_objects)
     for obj in objects:
         obj.select_set(True)
     if objects:
@@ -645,6 +659,7 @@ def build_vehicle() -> None:
     body_root["forward_axis"] = "-Y"
     body_root["up_axis"] = "Z"
     body_root["units"] = "metres"
+    physics_flags(body_root, collision=True, soft_body=True)
 
     # Ladder frame and lower tub remain visible below the body panels.
     box("Underbody", (1.18, 3.10, 0.16), (0.0, 0.0, -0.25), body, METAL, body_root, bevel=0.025)
@@ -769,14 +784,34 @@ def build_vehicle() -> None:
     box("Dashboard", (1.25, 0.20, 0.22), (0.0, -0.48, 0.42), body, PAINT_ACCENT, body_root, bevel=0.025)
     box("Roof_Panel", (1.40, 1.27, 0.08), (0.0, 0.20, 1.16), body, PAINT_BODY, body_root, bevel=0.035)
 
-    # Windshield is a thin quad, not a solid cabin block; the cage remains open.
+    # Windshield is a thin solid pane, not a solid cabin block; the cage remains
+    # open.  Giving it thickness lets the same mesh produce a reliable convex
+    # collider instead of relying on a hollow dynamic triangle mesh.
     windshield_vertices = [
-        (-0.64, -0.55, 0.43),
-        (0.64, -0.55, 0.43),
-        (0.64, -0.43, 1.10),
-        (-0.64, -0.43, 1.10),
+        Vector((-0.64, -0.55, 0.43)),
+        Vector((0.64, -0.55, 0.43)),
+        Vector((0.64, -0.43, 1.10)),
+        Vector((-0.64, -0.43, 1.10)),
     ]
-    mesh_object("Windshield", windshield_vertices, [(0, 1, 2, 3)], body, GLASS, body_root)
+    windshield_normal = Vector((0.0, -0.67, 0.12)).normalized()
+    windshield_vertices = [
+        vertex + windshield_normal * 0.015 for vertex in windshield_vertices
+    ] + [vertex - windshield_normal * 0.015 for vertex in windshield_vertices]
+    mesh_object(
+        "Windshield",
+        windshield_vertices,
+        [
+            (0, 3, 2, 1),
+            (4, 5, 6, 7),
+            (0, 1, 5, 4),
+            (1, 2, 6, 5),
+            (2, 3, 7, 6),
+            (3, 0, 4, 7),
+        ],
+        body,
+        GLASS,
+        body_root,
+    )
 
     # Lamps are geometry so they survive glTF export without custom shaders.
     for side in (-1.0, 1.0):
@@ -833,6 +868,34 @@ def build_vehicle() -> None:
 
     # Keep the racing stripe clear of the hood number.
     box("Hood_Stripe", (0.12, 0.92, 0.018), (-0.42, -1.15, 0.465), body, PAINT_ACCENT, body_root, rotation=(0.12, 0.0, 0.0), bevel=0.005)
+
+    # Physics metadata is part of the asset, not a vehicle-specific Rust
+    # special case.  Small decals/lamps stay rigid and non-solid; structural
+    # panels use the welded soft-body solver and also contribute convex collision.
+    rigid_details = (
+        "Number_",
+        "NumberPanel_",
+        "SideLabel_",
+        "HoodNumber",
+        "HoodLabel",
+        "Hood_Stripe",
+        "Grille_Slat_",
+        "Headlamp_",
+        "Taillight_",
+        "SideMarker_",
+    )
+    for obj in body.all_objects:
+        if obj.type != "MESH":
+            continue
+        if obj.name == "Windshield":
+            physics_flags(obj, collision=True, soft_body=False)
+            continue
+        is_detail = obj.name.startswith(rigid_details)
+        physics_flags(
+            obj,
+            collision=not is_detail,
+            soft_body=not is_detail,
+        )
 
     # Linked collection instances keep the source vehicle assembly reusable.
     fixtures_collection = collection("Fixtures")

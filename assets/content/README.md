@@ -17,13 +17,17 @@ forces are SI units.
 - `fixtures` instances reusable GLB scenes such as the roll cage, seats, and
   light bar. The spare uses `wheel_model` as well, with a fixture transform.
   Each entry accepts `asset`, `position`, `rotation`, and `scale`.
-- `collider_size` is `[width, height, length]` in game coordinates.
+- `collider_size` is `[width, height, length]` in game coordinates. It is only
+  a temporary loading fallback; solid body and fixture collision is generated
+  from the imported GLB meshes after they load. It can be omitted for a new
+  vehicle, but an approximate fallback is useful while its assets load.
 - `body_color` and `accent_color` override Blender materials named
   `Paint_Body` and `Paint_Accent`.
 
 Model and fixture paths are relative to `assets/`, not to the JSON file. The
 editable Blender sources and the complete authoring/export workflow are
-documented in `../blender/README.md`.
+documented in `../blender/README.md`, including the `racetral_collision` and
+`racetral_soft_body` object extras used to generate physics from the model.
 
 ## Maps
 

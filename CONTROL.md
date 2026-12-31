@@ -50,6 +50,12 @@ python3 tools/control.py /tmp/racetral.sock steer -0.5
 python3 tools/control.py /tmp/racetral.sock throttle 0
 python3 tools/control.py /tmp/racetral.sock steer 0
 python3 tools/control.py /tmp/racetral.sock camera chase
+# Optional roof-collision regression check:
+python3 tools/control.py /tmp/racetral.sock invert
+sleep 2
+python3 tools/control.py /tmp/racetral.sock status
+python3 tools/control.py /tmp/racetral.sock recover
+sleep 2
 python3 tools/control.py /tmp/racetral.sock screenshot /tmp/racetral.png
 python3 tools/control.py /tmp/racetral.sock quit
 ```
@@ -69,7 +75,8 @@ ok speed=6.51 x=2.42 y=1.08 z=-16.10 gear=D
 | `brake 0..1` | Continuous brake axis without engaging reverse |
 | `handbrake 0|1` | Set the handbrake |
 | `camera first|chase|toggle` | Set or toggle the camera |
-| `recover` | Flip the vehicle upright at its current position |
+| `recover` | Flip the vehicle upright at its current position and reset soft bodies |
+| `invert` | Place the vehicle upside down for collision/recovery testing |
 | `screenshot [path]` | Capture the current render target asynchronously |
 | `status` | Return speed, position, and gear |
 | `quit` | Exit the game |

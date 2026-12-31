@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use avian3d::prelude::Position;
+use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 
 use crate::{
@@ -74,6 +74,7 @@ enum ControlCommand {
     Handbrake(bool),
     Camera(CameraCommand),
     Recover,
+    Invert,
     Screenshot(PathBuf),
     Status,
     Quit,
@@ -213,6 +214,7 @@ fn parse_command(line: &str) -> Result<ControlCommand, String> {
             }
         }
         "recover" | "flip" => Ok(ControlCommand::Recover),
+        "invert" | "upside-down" => Ok(ControlCommand::Invert),
         "screenshot" => {
             let path = parts
                 .next()
@@ -293,7 +295,13 @@ pub fn apply_commands(
     mut input: ResMut<GameInput>,
     mut camera: ResMut<CameraMode>,
     screenshot_target: Res<ScreenshotTarget>,
-    vehicles: Query<(&Vehicle, &Position)>,
+    mut vehicles: Query<(
+        &mut Vehicle,
+        &mut Position,
+        &mut Rotation,
+        &mut LinearVelocity,
+        &mut AngularVelocity,
+    )>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(channel) = channel else {
@@ -327,12 +335,25 @@ pub fn apply_commands(
                 };
             }
             ControlCommand::Recover => input.tap_programmatic(KeyCode::KeyR),
+            ControlCommand::Invert => {
+                // Direct physics-state control for headless collision tests and
+                // for checking the recovery flow without window key events.
+                for (mut vehicle, mut position, mut rotation, mut linear, mut angular) in
+                    &mut vehicles
+                {
+                    vehicle.impact = None;
+                    rotation.0 *= Quat::from_rotation_x(std::f32::consts::PI);
+                    position.0.y += 1.0;
+                    linear.0 = Vec3::ZERO;
+                    angular.0 = Vec3::ZERO;
+                }
+            }
             ControlCommand::Screenshot(path) => {
                 request_screenshot(&mut commands, path, &screenshot_target);
             }
             ControlCommand::Status => {
                 if let Some(response) = response {
-                    let status = if let Some((vehicle, position)) = vehicles.iter().next() {
+                    let status = if let Some((vehicle, position, ..)) = vehicles.iter_mut().next() {
                         format!(
                             "ok speed={:.2} x={:.2} y={:.2} z={:.2} gear={}",
                             vehicle.speed,
@@ -370,5 +391,9 @@ mod tests {
         ));
         assert!(parse_command("steer 4").is_err());
         assert!(parse_key("w").is_ok());
+        assert!(matches!(
+            parse_command("invert"),
+            Ok(ControlCommand::Invert)
+        ));
     }
 }

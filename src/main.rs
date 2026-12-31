@@ -4,6 +4,7 @@ mod control;
 mod graphics;
 mod input;
 mod screenshot;
+mod softbody;
 mod terrain;
 mod ui;
 mod vehicle;
@@ -29,11 +30,12 @@ use input::GameInput;
 use screenshot::{
     ScreenshotSettings, ScreenshotTarget, create_headless_target, screenshot_controls,
 };
+use softbody::soft_body_physics;
 use terrain::{build_terrain, height_at};
 use ui::{spawn_hud, update_hud};
 use vehicle::{
     FIXED_HZ, Vehicle, apply_impact_requests, apply_vehicle_paint, initialize_vehicle_visuals,
-    recover_vehicle, spawn_vehicle, update_deformation, update_wheel_visuals, vehicle_physics,
+    recover_vehicle, spawn_vehicle, update_wheel_visuals, vehicle_physics,
 };
 
 fn asset_root() -> String {
@@ -128,12 +130,16 @@ fn main() {
                 vehicle_physics
                     .after(recover_vehicle)
                     .before(PhysicsSystems::StepSimulation),
+                apply_impact_requests
+                    .after(vehicle_physics)
+                    .before(PhysicsSystems::StepSimulation),
             ),
         )
         .add_systems(
             FixedPostUpdate,
             wrap_vehicles.after(PhysicsSystems::Writeback),
         )
+        .add_systems(FixedPostUpdate, soft_body_physics.after(wrap_vehicles))
         .add_systems(
             Update,
             (
@@ -143,8 +149,6 @@ fn main() {
                 apply_vehicle_paint,
                 update_camera,
                 update_wheel_visuals,
-                apply_impact_requests,
-                update_deformation,
                 update_hud,
                 screenshot_controls,
                 exit_on_escape,

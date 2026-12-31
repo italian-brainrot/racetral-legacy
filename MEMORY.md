@@ -8,10 +8,20 @@
 - `dune_rattler` has an angular open-cabin body, racing decals, linked shared
   fixtures, and a unit off-road wheel reused by all four driving wheels and
   the spare. Shared fixture collections are roll cage, light bar, and seat.
-- Vehicle JSON now includes `model`, `wheel_model`, source wheel dimensions,
-  `collider_size`, and reusable `fixtures` with position/rotation/scale.
+- Vehicle JSON includes `model`, `wheel_model`, source wheel dimensions,
+  `collider_size` (loading fallback only), and reusable `fixtures` with
+  position/rotation/scale.
+- Blender mesh extras `racetral_collision` and `racetral_soft_body` control the
+  physics contract for current and future vehicles. Solid body/fixture primitives
+  generate convex-hull colliders (planar fallback: trimesh); deformable body
+  primitives generate welded mass-spring particle meshes from the same GLB.
+  The temporary JSON box is removed after model collision arrives.
+- `src/softbody.rs` integrates world-space particles at 120 Hz with structural
+  springs, chassis anchors, bounded deformation, impact response, and sphere
+  collision casts. Rigid colliders remain the stable chassis collision proxy.
 - `Paint_Body` and `Paint_Accent` Blender materials are overridden by JSON
-  colours. Imported body meshes are cloned per vehicle for soft-body deformation.
+  colours. Deformable imported meshes are cloned per vehicle; rigid details can
+  share the original mesh.
 - Free roam only; no AI or race modes yet. First-person is the default camera;
   chase view is available with C or `--chase`. The chase camera is centered
   behind a yaw-only heading, uses frame-rate-independent damped follow, keeps
@@ -22,6 +32,9 @@
   projected from mount velocity onto the hit normal and ray, accounting for terrain
   motion instead of treating chassis vertical velocity as compression. Tire forces
   use a basis projected onto the hit surface. `vehicle_physics` uses `Time<Fixed>`.
+  Point velocities use Avian's center-of-mass frame; inertia and center of mass
+  are derived from the generated compound colliders while JSON mass is preserved.
+  Spatial queries exclude the complete vehicle hierarchy to avoid self-hits.
 
 ## Tools
 
@@ -44,7 +57,8 @@
 
 ## Validation
 
-- `cargo test` (20 tests), including base vehicle JSON, referenced asset checks,
+- `cargo test` (26 tests), including base vehicle JSON, referenced asset checks,
+  welded soft-body construction, impact response, bounded/static settling,
   suspension contact, slope-damper, landing, tire-basis, and chase-camera
   centering, roll, damping, and map-wrap regressions.
 - `cargo clippy --all-targets -- -D warnings`.
@@ -52,7 +66,11 @@
   asset-marked collections checked by reopening the vehicle `.blend`.
 - Live socket tests verified acceleration, steering, braking, status, screenshot,
   camera/recovery commands, and clean quit without synthetic window input.
-  A final mound/ramp drive and GPU screenshot also passed after the suspension fix.
+  Initialization generated 111 model colliders and 35 soft bodies. An `invert`
+  socket test verified the upside-down roof rests on the terrain at y≈1.36 and
+  `recover` returns to the upright ride height y≈1.04; a long drive also crossed
+  the map seam without NaNs, and GPU captures passed after the center-of-mass
+  correction. The windshield is a thin solid pane with rigid collision.
 - No-display headless runs (`DISPLAY` and `WAYLAND_DISPLAY` unset) verified both
   automatic PNG capture and scripted throttle/steering, status, camera switching,
   socket screenshot, and clean quit. The HUD and vehicle rendered correctly.
@@ -66,6 +84,8 @@
 ## Next physics/graphics work
 
 - Tune suspension/tire feel over jumps and rough terrain and refine cockpit
-  framing/impact response.
+  framing/impact response. Evaluate softer tire deformation and cross-panel
+  soft-body constraints as vehicle content grows; current soft bodies are
+  chassis-attached per imported body primitive.
 - Add general triangle-map features (overhangs/caves), AI, and game modes in
   later milestones. Wheels should only detach after genuinely extreme impacts.

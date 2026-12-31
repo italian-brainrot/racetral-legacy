@@ -2,8 +2,9 @@ use std::{collections::HashSet, path::Path};
 
 use avian3d::prelude::*;
 use bevy::{
-    gltf::{GltfAssetLabel, GltfMaterialName},
-    mesh::VertexAttributeValues,
+    camera::visibility::NoFrustumCulling,
+    gltf::{GltfAssetLabel, GltfExtras, GltfMaterialName, GltfMeshExtras},
+    math::Affine3A,
     prelude::*,
     time::Fixed,
 };
@@ -12,7 +13,10 @@ use crate::{
     content::{FixtureDefinition, VehicleDefinition},
     graphics::{hex_color, material},
     input::GameInput,
+    softbody::vehicle_query_filter,
 };
+
+pub use crate::softbody::{DeformableBody, DeformableVehiclePart, Impact};
 
 pub const FIXED_HZ: f64 = 120.0;
 const GRAVITY: f32 = 9.81;
@@ -143,13 +147,6 @@ fn tire_basis(rotation: Quat, steer: f32, normal: Vec3) -> (Vec3, Vec3) {
     (forward, right)
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Impact {
-    pub local_point: Vec3,
-    pub local_direction: Vec3,
-    pub strength: f32,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Dirt,
@@ -169,6 +166,21 @@ pub struct WheelVisual {
 #[derive(Component)]
 pub(crate) struct VehicleBody;
 
+/// Marks a separately instanced fixture scene.  Fixtures are rigid, but their
+/// meshes still contribute to the vehicle's generated compound collider.
+#[derive(Component)]
+pub(crate) struct VehicleFixture;
+
+/// The JSON box is only a loading fallback.  It is removed as soon as the
+/// first model-derived collider is available.
+#[derive(Component)]
+struct FallbackCollider;
+
+#[derive(Component, Default)]
+pub struct VehicleCollision {
+    pub generated: usize,
+}
+
 /// Paint handles live on the vehicle root, allowing imported primitives to
 /// retain their Blender materials while JSON colours override named paint
 /// materials on any number of vehicles.
@@ -176,47 +188,6 @@ pub(crate) struct VehicleBody;
 pub(crate) struct VehiclePaint {
     body: Handle<StandardMaterial>,
     accent: Handle<StandardMaterial>,
-}
-
-#[derive(Component)]
-pub(crate) struct DeformableVehiclePart {
-    vehicle: Entity,
-}
-
-#[derive(Component)]
-pub struct DeformableBody {
-    pub rest_positions: Vec<Vec3>,
-    pub offsets: Vec<Vec3>,
-    pub velocities: Vec<Vec3>,
-}
-
-impl DeformableBody {
-    pub fn new(mesh: &Mesh) -> Self {
-        let rest_positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
-            Some(VertexAttributeValues::Float32x3(positions)) => {
-                positions.iter().map(|p| Vec3::from_array(*p)).collect()
-            }
-            _ => Vec::new(),
-        };
-        let count = rest_positions.len();
-        Self {
-            rest_positions,
-            offsets: vec![Vec3::ZERO; count],
-            velocities: vec![Vec3::ZERO; count],
-        }
-    }
-
-    pub fn impact(&mut self, impact: Impact) {
-        for index in 0..self.rest_positions.len() {
-            let distance = (self.rest_positions[index] - impact.local_point).length();
-            let falloff = (1.0 - distance / 1.45).clamp(0.0, 1.0);
-            if falloff <= 0.0 {
-                continue;
-            }
-            let direction = impact.local_direction.normalize_or_zero();
-            self.velocities[index] += direction * impact.strength * falloff * 5.0;
-        }
-    }
 }
 
 fn scene_handle(asset_server: &AssetServer, path: &Path) -> Handle<WorldAsset> {
@@ -250,10 +221,12 @@ pub fn spawn_vehicle(
     let root = commands
         .spawn((
             RigidBody::Dynamic,
+            // This box keeps the car supported while its asynchronous glTF
+            // scenes load.  Model colliders replace it during initialization.
             Collider::cuboid(collider[0], collider[1], collider[2]),
             Mass(definition.mass),
-            AngularInertia::new(Vec3::new(1850.0, 2350.0, 1450.0)),
-            CenterOfMass(Vec3::ZERO),
+            // Preserve the authored mass, but derive inertia and center of
+            // mass from the generated compound shape as colliders arrive.
             GravityScale(0.0),
             LinearDamping(0.025),
             AngularDamping(0.12),
@@ -269,7 +242,12 @@ pub fn spawn_vehicle(
             )),
         ))
         .id();
-    commands.entity(root).insert(paint);
+    commands.entity(root).insert((
+        paint,
+        FallbackCollider,
+        VehicleCollision::default(),
+        NoAutoMass,
+    ));
 
     let body_entity = commands
         .spawn((
@@ -291,6 +269,7 @@ pub fn spawn_vehicle(
         let fixture_entity = commands
             .spawn((
                 WorldAssetRoot(scene_handle(asset_server, &fixture.asset)),
+                VehicleFixture,
                 fixture_transform(fixture),
                 GlobalTransform::default(),
                 Name::new(format!("Shared fixture {}", index + 1)),
@@ -368,50 +347,212 @@ fn ancestor_vehicle(
     None
 }
 
-/// glTF scenes arrive asynchronously.  Add deformation only after their mesh
-/// entities exist, and clone each mesh so two cars using one GLB cannot modify
-/// each other's vertex buffers.
+#[derive(Clone, Copy)]
+struct PartFlags {
+    collision: bool,
+    soft_body: bool,
+}
+
+/// Build a solid collider from the actual imported vertices.  Convex hulls are
+/// preferred for dynamic bodies; planar decals/panels fall back to their exact
+/// triangle mesh instead of disappearing from collision.
+fn collider_from_mesh(mesh: &Mesh) -> Option<Collider> {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return None;
+    };
+    if positions
+        .iter()
+        .any(|position| !Vec3::from_array(*position).is_finite())
+    {
+        return None;
+    }
+    let points: Vec<Vec3> = positions
+        .iter()
+        .map(|position| Vec3::from_array(*position))
+        .collect();
+    if points.len() < 3 {
+        return None;
+    }
+    if points.len() >= 4
+        && let Some(collider) = Collider::convex_hull(&points)
+    {
+        return Some(collider);
+    }
+
+    let indices: Vec<usize> = mesh
+        .indices()
+        .map(|indices| indices.iter().collect())
+        .unwrap_or_else(|| (0..positions.len()).collect());
+    let triangles: Vec<[u32; 3]> = indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|triangle| [triangle[0] as u32, triangle[1] as u32, triangle[2] as u32])
+        .filter(|triangle| {
+            triangle
+                .iter()
+                .all(|index| (*index as usize) < positions.len())
+        })
+        .collect();
+    (!triangles.is_empty()).then(|| Collider::trimesh(points, triangles))
+}
+
+/// Compute a mesh-to-vehicle transform by walking local node transforms.  This
+/// does not depend on transform propagation having run for a newly spawned
+/// asynchronous glTF scene yet.
+fn relative_transform(
+    entity: Entity,
+    root: Entity,
+    ancestors: &Query<&ChildOf>,
+    transforms: &Query<&Transform>,
+) -> Option<Affine3A> {
+    let mut relative = Affine3A::IDENTITY;
+    let mut current = entity;
+    let mut visited = HashSet::new();
+    while current != root && visited.insert(current) {
+        relative = transforms.get(current).ok()?.compute_affine() * relative;
+        current = ancestors.get(current).ok()?.0;
+    }
+    (current == root).then_some(relative)
+}
+
+fn metadata_flag(value: &str, name: &str) -> Option<bool> {
+    let value: serde_json::Value = serde_json::from_str(value).ok()?;
+    value
+        .get(name)
+        .or_else(|| value.get(format!("racetral_{name}").as_str()))
+        .and_then(serde_json::Value::as_bool)
+}
+
+/// Read the Blender/glTF physics contract.  The closest explicit value wins;
+/// missing values default to solid body parts and rigid fixtures.  New mods can
+/// therefore opt individual objects out without changing Rust code.
+fn part_flags(
+    entity: Entity,
+    default_soft_body: bool,
+    ancestors: &Query<&ChildOf>,
+    extras: &Query<&GltfExtras>,
+    mesh_extras: &Query<&GltfMeshExtras>,
+) -> PartFlags {
+    let mut collision = None;
+    let mut soft_body = None;
+    let mut current = entity;
+    let mut visited = HashSet::new();
+    while visited.insert(current) {
+        if collision.is_none()
+            && let Ok(value) = extras.get(current)
+        {
+            collision = metadata_flag(&value.value, "collision");
+        }
+        if soft_body.is_none()
+            && let Ok(value) = extras.get(current)
+        {
+            soft_body = metadata_flag(&value.value, "soft_body");
+        }
+        if collision.is_none()
+            && let Ok(value) = mesh_extras.get(current)
+        {
+            collision = metadata_flag(&value.value, "collision");
+        }
+        if soft_body.is_none()
+            && let Ok(value) = mesh_extras.get(current)
+        {
+            soft_body = metadata_flag(&value.value, "soft_body");
+        }
+        let Ok(child_of) = ancestors.get(current) else {
+            break;
+        };
+        current = child_of.0;
+    }
+    PartFlags {
+        collision: collision.unwrap_or(true),
+        soft_body: soft_body.unwrap_or(default_soft_body),
+    }
+}
+
+/// glTF scenes arrive asynchronously.  Solid body/fixture primitives receive
+/// model-derived colliders, while deformable body primitives receive a cloned
+/// mesh and a welded soft body.  Other cars can share the original GLB safely.
 pub fn initialize_vehicle_visuals(
     mut commands: Commands,
     body_roots: Query<Entity, With<VehicleBody>>,
+    fixture_roots: Query<Entity, With<VehicleFixture>>,
     vehicles: Query<Entity, With<Vehicle>>,
     ancestors: Query<&ChildOf>,
-    mut mesh_entities: Query<(Entity, &mut Mesh3d), Without<DeformableBody>>,
+    transforms: Query<&Transform>,
+    extras: Query<&GltfExtras>,
+    mesh_extras: Query<&GltfMeshExtras>,
+    mut collision_roots: Query<&mut VehicleCollision>,
+    mut mesh_entities: Query<(
+        Entity,
+        &mut Mesh3d,
+        &Transform,
+        Option<&Collider>,
+        Option<&DeformableBody>,
+    )>,
     mut mesh_assets: ResMut<Assets<Mesh>>,
 ) {
     let body_roots: HashSet<Entity> = body_roots.iter().collect();
-    if body_roots.is_empty() {
+    let fixture_roots: HashSet<Entity> = fixture_roots.iter().collect();
+    if body_roots.is_empty() && fixture_roots.is_empty() {
         return;
     }
-    let body_meshes: HashSet<Entity> = mesh_entities
-        .iter()
-        .map(|(entity, _)| entity)
-        .filter(|entity| ancestor_in_set(*entity, &ancestors, &body_roots))
-        .collect();
 
-    let mut initialized = 0;
-    for (entity, mut mesh_handle) in &mut mesh_entities {
-        if !body_meshes.contains(&entity) {
+    let mut colliders_initialized = 0;
+    let mut soft_bodies_initialized = 0;
+    for (entity, mut mesh_handle, _transform, existing_collider, existing_body) in
+        &mut mesh_entities
+    {
+        let is_body = ancestor_in_set(entity, &ancestors, &body_roots);
+        let is_fixture = ancestor_in_set(entity, &ancestors, &fixture_roots);
+        if !is_body && !is_fixture {
             continue;
         }
         let Some(vehicle) = ancestor_vehicle(entity, &ancestors, &vehicles) else {
             continue;
         };
+        let flags = part_flags(entity, is_body, &ancestors, &extras, &mesh_extras);
+        let needs_collision = flags.collision && existing_collider.is_none();
+        let needs_soft_body = is_body && flags.soft_body && existing_body.is_none();
+        if !needs_collision && !needs_soft_body {
+            continue;
+        }
         let Some(mesh) = mesh_assets.get(&mesh_handle.0).cloned() else {
             continue;
         };
-        let deformation = DeformableBody::new(&mesh);
-        if deformation.rest_positions.is_empty() {
-            continue;
+
+        if needs_collision && let Some(collider) = collider_from_mesh(&mesh) {
+            commands.entity(entity).insert(collider);
+            colliders_initialized += 1;
+            if let Ok(mut collision) = collision_roots.get_mut(vehicle) {
+                collision.generated += 1;
+                if collision.generated == 1 {
+                    commands.entity(vehicle).remove::<Collider>();
+                    commands.entity(vehicle).remove::<FallbackCollider>();
+                }
+            }
         }
-        mesh_handle.0 = mesh_assets.add(mesh);
-        commands
-            .entity(entity)
-            .insert((deformation, DeformableVehiclePart { vehicle }));
-        initialized += 1;
+
+        if needs_soft_body
+            && let Some(relative) = relative_transform(entity, vehicle, &ancestors, &transforms)
+            && let Some(deformation) = DeformableBody::new(&mesh, relative)
+        {
+            mesh_handle.0 = mesh_assets.add(mesh);
+            commands.entity(entity).insert((
+                deformation,
+                DeformableVehiclePart { vehicle },
+                // Vertex deformation does not automatically refresh glTF AABBs.
+                NoFrustumCulling,
+            ));
+            soft_bodies_initialized += 1;
+        }
     }
-    if initialized > 0 {
-        debug!("Registered {initialized} imported body meshes for deformation");
+    if colliders_initialized > 0 || soft_bodies_initialized > 0 {
+        debug!(
+            "Initialized {colliders_initialized} model colliders and {soft_bodies_initialized} soft bodies"
+        );
     }
 }
 
@@ -464,6 +605,8 @@ pub fn apply_vehicle_paint(
 pub fn vehicle_physics(
     mut vehicles: Query<(Entity, Forces, &mut Vehicle)>,
     spatial_query: SpatialQuery,
+    children: Query<&Children>,
+    colliders: Query<(Entity, &ColliderOf)>,
     keyboard: Res<GameInput>,
     time: Res<Time<Fixed>>,
 ) {
@@ -480,7 +623,6 @@ pub fn vehicle_physics(
         let position = forces.position();
         let rotation = forces.rotation();
         let linear_velocity = forces.linear_velocity();
-        let angular_velocity = forces.angular_velocity();
         let up = rotation * Vec3::Y;
         let down = -up;
         let forward = rotation * Vec3::NEG_Z;
@@ -516,7 +658,7 @@ pub fn vehicle_physics(
         vehicle.steering += (target_steering - vehicle.steering) * (dt * 8.0).min(1.0);
 
         forces.apply_linear_acceleration(Vec3::NEG_Y * GRAVITY);
-        let filter = SpatialQueryFilter::from_excluded_entities([entity]);
+        let filter = vehicle_query_filter(entity, &children, &colliders);
         let mut strongest_impact = 0.0_f32;
         let mut strongest_impact_point = position;
         let mut wheels = std::mem::take(&mut vehicle.wheels);
@@ -546,7 +688,7 @@ pub fn vehicle_physics(
                 vehicle.surface = Surface::Rock;
             }
 
-            let mount_velocity = linear_velocity + angular_velocity.cross(mount - position);
+            let mount_velocity = forces.velocity_at_point(mount);
             let Some(sample) =
                 sample_suspension(&definition, hit.distance, mount_velocity, direction, normal)
             else {
@@ -567,8 +709,7 @@ pub fn vehicle_physics(
             }
 
             let (wheel_forward, wheel_right) = tire_basis(rotation, wheel.steer, normal);
-            let contact_velocity =
-                linear_velocity + angular_velocity.cross(contact_point - position);
+            let contact_velocity = forces.velocity_at_point(contact_point);
             let wheel_forward_speed = contact_velocity.dot(wheel_forward);
             let lateral_speed = contact_velocity.dot(wheel_right);
             let rolling_speed = wheel.omega * definition.wheel_radius;
@@ -667,71 +808,22 @@ pub fn update_wheel_visuals(
 }
 
 pub fn apply_impact_requests(
-    mut vehicles: Query<(Entity, &mut Vehicle, &GlobalTransform)>,
-    mut bodies: Query<(
-        &mut DeformableBody,
-        &DeformableVehiclePart,
-        &GlobalTransform,
-    )>,
+    mut vehicles: Query<(Entity, &mut Vehicle, &Position, &Rotation)>,
+    mut bodies: Query<(&mut DeformableBody, &DeformableVehiclePart)>,
 ) {
     let mut requests = Vec::new();
-    for (entity, mut vehicle, root_transform) in &mut vehicles {
+    for (entity, mut vehicle, position, rotation) in &mut vehicles {
         if let Some(impact) = vehicle.impact.take() {
-            // Store the inverse root transform with the request.  The root's
-            // global transform cancels out of the relative mesh transform,
-            // leaving only the imported node's local placement.
-            requests.push((entity, impact, root_transform.affine().inverse()));
+            let root = Transform::from_translation(position.0).with_rotation(rotation.0);
+            requests.push((entity, impact, root));
         }
     }
 
-    for (vehicle, impact, root_inverse) in requests {
-        for (mut body, part, mesh_transform) in &mut bodies {
-            if part.vehicle != vehicle {
-                continue;
+    for (vehicle, impact, root) in requests {
+        for (mut body, part) in &mut bodies {
+            if part.vehicle == vehicle {
+                body.impact(impact, &root);
             }
-            let relative = root_inverse * mesh_transform.affine();
-            let inverse = relative.inverse();
-            body.impact(Impact {
-                local_point: inverse.transform_point3(impact.local_point),
-                local_direction: inverse
-                    .transform_vector3(impact.local_direction)
-                    .normalize_or_zero(),
-                strength: impact.strength,
-            });
-        }
-    }
-}
-
-pub fn update_deformation(
-    time: Res<Time>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut bodies: Query<(&mut DeformableBody, &Mesh3d)>,
-) {
-    let dt = time.delta_secs().min(0.05);
-    for (mut body, mesh_handle) in &mut bodies {
-        let Mesh3d(handle) = mesh_handle;
-        let Some(mut mesh) = meshes.get_mut(handle) else {
-            continue;
-        };
-        let Some(VertexAttributeValues::Float32x3(positions)) =
-            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
-        else {
-            continue;
-        };
-        for (index, position) in positions
-            .iter_mut()
-            .enumerate()
-            .take(body.rest_positions.len())
-        {
-            let offset = body.offsets[index];
-            let velocity = body.velocities[index];
-            let spring = -offset * 150.0;
-            let damping = -velocity * 15.0;
-            let next_velocity = (velocity + (spring + damping) * dt).clamp_length_max(8.0);
-            let next_offset = (offset + next_velocity * dt).clamp_length_max(0.20);
-            body.velocities[index] = next_velocity;
-            body.offsets[index] = next_offset;
-            *position = (body.rest_positions[index] + next_offset).to_array();
         }
     }
 }
@@ -740,6 +832,8 @@ pub fn recover_vehicle(
     mut keyboard: ResMut<GameInput>,
     mut query: Query<
         (
+            Entity,
+            &mut Vehicle,
             &mut Position,
             &mut Rotation,
             &mut LinearVelocity,
@@ -747,17 +841,25 @@ pub fn recover_vehicle(
         ),
         With<Vehicle>,
     >,
+    mut bodies: Query<(&mut DeformableBody, &DeformableVehiclePart)>,
 ) {
     if !keyboard.consume_just_pressed(KeyCode::KeyR) {
         return;
     }
-    for (mut position, mut rotation, mut linear, mut angular) in &mut query {
+    for (entity, mut vehicle, mut position, mut rotation, mut linear, mut angular) in &mut query {
         // Use the current horizontal heading, with no roll or pitch.
         let heading = rotation.0 * Vec3::NEG_Z;
         rotation.0 = Quat::from_rotation_y((-heading.x).atan2(-heading.z));
         linear.0 = Vec3::ZERO;
         angular.0 = Vec3::ZERO;
         position.0.y += 0.65;
+        vehicle.impact = None;
+        let root = Transform::from_translation(position.0).with_rotation(rotation.0);
+        for (mut body, part) in &mut bodies {
+            if part.vehicle == entity {
+                body.reset(&root, Vec3::ZERO, Vec3::ZERO, position.0);
+            }
+        }
     }
 }
 
@@ -876,14 +978,35 @@ mod tests {
     }
 
     #[test]
-    fn deformation_settles_back_to_rest() {
+    fn model_colliders_include_planar_meshes() {
+        let box_mesh = crate::graphics::box_mesh(Vec3::new(1.4, 0.08, 1.27));
+        assert!(collider_from_mesh(&box_mesh).is_some());
+        let planar = Plane3d::default().mesh().size(1.0, 1.0).build();
+        assert!(collider_from_mesh(&planar).is_some());
+    }
+
+    #[test]
+    fn blender_physics_extras_are_decoded() {
+        assert_eq!(
+            metadata_flag(r#"{"racetral_collision":false}"#, "collision"),
+            Some(false)
+        );
+        assert_eq!(
+            metadata_flag(r#"{"soft_body":true}"#, "soft_body"),
+            Some(true)
+        );
+        assert_eq!(
+            metadata_flag(r#"{"asset_type":"fixture"}"#, "collision"),
+            None
+        );
+    }
+
+    #[test]
+    fn model_mesh_builder_creates_a_particle_mesh() {
         let mesh = crate::graphics::box_mesh(Vec3::ONE);
-        let mut body = DeformableBody::new(&mesh);
-        body.impact(Impact {
-            local_point: Vec3::ZERO,
-            local_direction: Vec3::X,
-            strength: 0.1,
-        });
-        assert!(body.velocities.iter().any(|v| v.length() > 0.0));
+        let body = DeformableBody::new(&mesh, Affine3A::IDENTITY)
+            .expect("box should have a soft-body representation");
+        assert!(!body.rest_positions.is_empty());
+        assert!(!body.springs.is_empty());
     }
 }

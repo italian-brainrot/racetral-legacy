@@ -111,6 +111,8 @@ pub struct VehicleDefinition {
     pub wheel_model_radius: f32,
     #[serde(default = "default_wheel_model_width")]
     pub wheel_model_width: f32,
+    /// Temporary loading fallback; model-derived compound collision replaces
+    /// this box after the asynchronous glTF scenes are initialized.
     #[serde(default = "default_collider_size")]
     pub collider_size: [f32; 3],
     #[serde(default)]
