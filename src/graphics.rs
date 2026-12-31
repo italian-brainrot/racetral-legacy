@@ -23,12 +23,9 @@ pub fn material(
     })
 }
 
+#[cfg(test)]
 pub fn box_mesh(size: Vec3) -> Mesh {
     Cuboid::new(size.x, size.y, size.z).into()
-}
-
-pub fn cylinder_mesh(radius: f32, height: f32) -> Mesh {
-    Cylinder::new(radius, height).mesh().resolution(16).into()
 }
 
 /// A low-poly boulder with a slightly irregular silhouette. The collider is a
@@ -49,15 +46,6 @@ pub fn rock_mesh(seed: u32) -> Mesh {
     mesh.duplicate_vertices();
     mesh.compute_flat_normals();
     mesh
-}
-
-pub fn beam_transform(start: Vec3, end: Vec3, thickness: f32) -> Transform {
-    let direction = end - start;
-    let length = direction.length().max(0.001);
-    let rotation = Quat::from_rotation_arc(Vec3::NEG_Z, direction / length);
-    Transform::from_translation((start + end) * 0.5)
-        .with_rotation(rotation)
-        .with_scale(Vec3::new(thickness, thickness, length))
 }
 
 /// Tileable procedural dry earth. The Voronoi-ish cell edges read as cracks at
@@ -174,12 +162,5 @@ mod tests {
         let image = desert_texture();
         assert_eq!(image.texture_descriptor.size.width, 256);
         assert!(image.data.as_ref().is_some_and(|data| data.len() > 1000));
-    }
-
-    #[test]
-    fn beam_has_finite_transform() {
-        let transform = beam_transform(Vec3::ZERO, Vec3::Y * 2.0, 0.1);
-        assert!(transform.rotation.is_finite());
-        assert!(transform.scale.z > 1.9);
     }
 }

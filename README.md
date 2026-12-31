@@ -20,14 +20,14 @@ Controls:
 - **F2 / F12** — save a PNG screenshot in `screenshots/`
 - **Escape** — quit
 
-The default camera is a hood-mounted first-person view. The chase camera is
-intended for inspecting the model and tuning the suspension.
+The default camera is a centered cockpit view. The slightly offset chase camera
+is intended for inspecting the model and tuning the suspension.
 
 ## Current milestone
 
 - Fixed-step rigid-body chassis with four raycast suspension struts
 - Wheel angular dynamics, tire slip, braking, reverse, and handbrake
-- Procedural low-poly pickup, roll cage, spare wheel, and articulated wheels
+- Blender-authored low-poly buggy with reusable wheel and fixture glTF assets
 - Periodic heightfield terrain with ramps and solid rock colliders
 - Spring-damper visual body deformation and impact feedback
 - First-person and chase cameras, speed/gear HUD, and minimap
@@ -36,7 +36,11 @@ intended for inspecting the model and tuning the suspension.
 
 No AI opponents or race modes are enabled yet. The vehicle and map JSON files in
 `assets/content/` are the first modding interface; see `assets/content/README.md`.
-See `CONTROL.md` for the focus-free socket protocol and screenshot CLI options.
+Vehicle meshes are authored in Blender; see `assets/blender/README.md` for the
+shared wheel/fixture libraries and export commands. Rebuild the supplied assets
+with `tools/build_blender_assets.sh`, or export a new body collection with
+`tools/export_blender_glb.sh`. See `CONTROL.md` for the focus-free socket
+protocol and screenshot CLI options.
 
 ## Development
 
@@ -44,6 +48,7 @@ See `CONTROL.md` for the focus-free socket protocol and screenshot CLI options.
 cargo fmt
 cargo test
 cargo clippy --all-targets -- -D warnings
+tools/build_blender_assets.sh  # optional: rebuild Blender sources and GLBs
 ```
 
 Physics runs at 120 Hz. The chassis uses Avian for collision and spatial queries;

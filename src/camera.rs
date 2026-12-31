@@ -50,16 +50,19 @@ pub fn update_camera(
     for (_rig, mut transform) in &mut cameras {
         match *mode {
             CameraMode::FirstPerson => {
-                // Hood-mounted first-person view. It inherits body roll and
-                // pitch while keeping the simple cage out of the driving view.
-                let eye = position + rotation * Vec3::new(-0.35, 0.80, -1.10);
+                // Centered cockpit view inside the open cabin.  The imported
+                // vehicle uses -Z forward; keep the windshield and hood ahead
+                // of the camera rather than placing it over the bull bar.
+                let eye = position + rotation * Vec3::new(0.0, 0.90, 0.35);
                 transform.translation = eye;
-                transform.rotation = rotation * Quat::from_rotation_x(-0.35);
+                transform.rotation = rotation * Quat::from_rotation_x(-0.08);
                 transform.scale = Vec3::ONE;
             }
             CameraMode::Chase => {
-                let eye = position + rotation * Vec3::new(0.0, 3.0, 7.4);
-                let target = position + rotation * Vec3::new(0.0, 0.25, -1.8);
+                // A slight rear three-quarter offset keeps the imported
+                // bodywork and reusable wheels readable while driving.
+                let eye = position + rotation * Vec3::new(4.0, 3.0, 7.4);
+                let target = position + rotation * Vec3::new(0.0, 0.25, -1.0);
                 *transform =
                     Transform::from_translation(eye).looking_at(target, rotation * Vec3::Y);
             }

@@ -1,9 +1,15 @@
+use std::{collections::HashSet, path::Path};
+
 use avian3d::prelude::*;
-use bevy::{mesh::VertexAttributeValues, prelude::*};
+use bevy::{
+    gltf::{GltfAssetLabel, GltfMaterialName},
+    mesh::VertexAttributeValues,
+    prelude::*,
+};
 
 use crate::{
-    content::VehicleDefinition,
-    graphics::{beam_transform, box_mesh, cylinder_mesh, hex_color, material},
+    content::{FixtureDefinition, VehicleDefinition},
+    graphics::{hex_color, material},
     input::GameInput,
 };
 
@@ -20,7 +26,6 @@ pub struct Vehicle {
     pub brake: f32,
     pub reverse: bool,
     pub handbrake: bool,
-    pub body_entity: Entity,
     pub impact: Option<Impact>,
     pub impact_cooldown: f32,
     pub forward_speed: f32,
@@ -29,16 +34,19 @@ pub struct Vehicle {
 }
 
 impl Vehicle {
-    fn new(definition: VehicleDefinition, body_entity: Entity) -> Self {
+    fn new(definition: VehicleDefinition) -> Self {
+        let wheels = std::array::from_fn(|_| WheelState {
+            suspension_length: definition.suspension_rest_length,
+            ..default()
+        });
         Self {
             definition,
-            wheels: std::array::from_fn(|_| WheelState::default()),
+            wheels,
             steering: 0.0,
             throttle: 0.0,
             brake: 0.0,
             reverse: false,
             handbrake: false,
-            body_entity,
             impact: None,
             impact_cooldown: 0.0,
             forward_speed: 0.0,
@@ -79,6 +87,26 @@ pub struct WheelVisual {
     pub vehicle: Entity,
     pub index: usize,
     pub mount: Vec3,
+    pub scale: Vec3,
+}
+
+/// Marks the root of a glTF body scene.  Only descendants of this root are
+/// candidates for soft-body deformation.
+#[derive(Component)]
+pub(crate) struct VehicleBody;
+
+/// Paint handles live on the vehicle root, allowing imported primitives to
+/// retain their Blender materials while JSON colours override named paint
+/// materials on any number of vehicles.
+#[derive(Component, Clone)]
+pub(crate) struct VehiclePaint {
+    body: Handle<StandardMaterial>,
+    accent: Handle<StandardMaterial>,
+}
+
+#[derive(Component)]
+pub(crate) struct DeformableVehiclePart {
+    vehicle: Entity,
 }
 
 #[derive(Component)]
@@ -117,45 +145,38 @@ impl DeformableBody {
     }
 }
 
-struct CarMaterials {
-    body: Handle<StandardMaterial>,
-    accent: Handle<StandardMaterial>,
-    rubber: Handle<StandardMaterial>,
-    metal: Handle<StandardMaterial>,
-    glass: Handle<StandardMaterial>,
-    headlight: Handle<StandardMaterial>,
-    taillight: Handle<StandardMaterial>,
+fn scene_handle(asset_server: &AssetServer, path: &Path) -> Handle<WorldAsset> {
+    let path = path.to_string_lossy().replace('\\', "/");
+    asset_server.load(GltfAssetLabel::Scene(0).from_asset(path))
+}
+
+fn fixture_transform(fixture: &FixtureDefinition) -> Transform {
+    Transform::from_translation(Vec3::from_array(fixture.position))
+        .with_rotation(Quat::from_euler(
+            EulerRot::XYZ,
+            fixture.rotation[0],
+            fixture.rotation[1],
+            fixture.rotation[2],
+        ))
+        .with_scale(Vec3::from_array(fixture.scale))
 }
 
 pub fn spawn_vehicle(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    asset_server: &AssetServer,
     materials: &mut Assets<StandardMaterial>,
     definition: VehicleDefinition,
     spawn_position: Vec3,
 ) -> Entity {
-    let car_materials = CarMaterials {
-        body: material(materials, hex_color(&definition.body_color), 0.72),
+    let paint = VehiclePaint {
+        body: material(materials, hex_color(&definition.body_color), 0.66),
         accent: material(materials, hex_color(&definition.accent_color), 0.58),
-        rubber: material(materials, Color::srgb(0.035, 0.042, 0.045), 0.96),
-        metal: material(materials, Color::srgb(0.34, 0.39, 0.40), 0.34),
-        glass: material(materials, Color::srgb(0.075, 0.15, 0.18), 0.20),
-        headlight: materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.83, 0.48),
-            emissive: LinearRgba::new(2.0, 1.2, 0.45, 1.0),
-            ..default()
-        }),
-        taillight: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.65, 0.025, 0.015),
-            emissive: LinearRgba::new(1.2, 0.015, 0.008, 1.0),
-            ..default()
-        }),
     };
-
+    let collider = definition.collider_size;
     let root = commands
         .spawn((
             RigidBody::Dynamic,
-            Collider::cuboid(1.62, 0.54, 3.28),
+            Collider::cuboid(collider[0], collider[1], collider[2]),
             Mass(definition.mass),
             AngularInertia::new(Vec3::new(1850.0, 2350.0, 1450.0)),
             CenterOfMass(Vec3::ZERO),
@@ -174,151 +195,44 @@ pub fn spawn_vehicle(
             )),
         ))
         .id();
+    commands.entity(root).insert(paint);
 
-    let body_mesh = box_mesh(Vec3::new(1.74, 0.38, 3.48));
-    let body_deformation = DeformableBody::new(&body_mesh);
     let body_entity = commands
         .spawn((
-            Mesh3d(meshes.add(body_mesh)),
-            MeshMaterial3d(car_materials.body.clone()),
-            Transform::from_xyz(0.0, -0.03, 0.0),
-            body_deformation,
-            Name::new("Deformable chassis"),
+            WorldAssetRoot(scene_handle(asset_server, &definition.model)),
+            VehicleBody,
+            Transform::default(),
+            GlobalTransform::default(),
+            Name::new("Blender vehicle body"),
         ))
         .id();
     commands.entity(root).add_child(body_entity);
     commands
         .entity(root)
-        .insert(Vehicle::new(definition.clone(), body_entity));
+        .insert(Vehicle::new(definition.clone()));
 
-    let unit_box = box_mesh(Vec3::ONE);
+    // Fixtures are separate scene instances.  They follow the chassis but are
+    // intentionally not included in its soft-body mesh set.
+    for (index, fixture) in definition.fixtures.iter().enumerate() {
+        let fixture_entity = commands
+            .spawn((
+                WorldAssetRoot(scene_handle(asset_server, &fixture.asset)),
+                fixture_transform(fixture),
+                GlobalTransform::default(),
+                Name::new(format!("Shared fixture {}", index + 1)),
+            ))
+            .id();
+        commands.entity(root).add_child(fixture_entity);
+    }
+
+    let wheel_scale = Vec3::new(
+        definition.wheel_width / definition.wheel_model_width,
+        definition.wheel_radius / definition.wheel_model_radius,
+        definition.wheel_radius / definition.wheel_model_radius,
+    );
     let mounts = definition.wheel_mounts();
+    let wheel_scene = scene_handle(asset_server, &definition.wheel_model);
     commands.entity(root).with_children(|parent| {
-        let parts = vec![
-            // Hood, bed, and bumpers.
-            (
-                box_mesh(Vec3::new(1.67, 0.18, 1.18)),
-                car_materials.body.clone(),
-                Transform::from_xyz(0.0, 0.25, -1.15),
-            ),
-            (
-                box_mesh(Vec3::new(1.70, 0.16, 1.30)),
-                car_materials.accent.clone(),
-                Transform::from_xyz(0.0, 0.18, 1.12),
-            ),
-            (
-                box_mesh(Vec3::new(1.90, 0.18, 0.20)),
-                car_materials.accent.clone(),
-                Transform::from_xyz(0.0, -0.08, -1.82),
-            ),
-            (
-                box_mesh(Vec3::new(1.88, 0.18, 0.20)),
-                car_materials.accent.clone(),
-                Transform::from_xyz(0.0, -0.08, 1.82),
-            ),
-            // Bed sides leave the rear open like the reference buggy.
-            (
-                box_mesh(Vec3::new(0.12, 0.42, 1.35)),
-                car_materials.body.clone(),
-                Transform::from_xyz(-0.82, 0.39, 1.10),
-            ),
-            (
-                box_mesh(Vec3::new(0.12, 0.42, 1.35)),
-                car_materials.body.clone(),
-                Transform::from_xyz(0.82, 0.39, 1.10),
-            ),
-            // Seats remain visible through the open roll cage.
-            (
-                box_mesh(Vec3::new(0.48, 0.52, 0.48)),
-                car_materials.accent.clone(),
-                Transform::from_xyz(-0.40, 0.39, 0.30),
-            ),
-            (
-                box_mesh(Vec3::new(0.48, 0.52, 0.48)),
-                car_materials.accent.clone(),
-                Transform::from_xyz(0.40, 0.39, 0.30),
-            ),
-            // Dark window panels on the sides; the front remains open for the camera.
-            (
-                box_mesh(Vec3::new(0.025, 0.48, 1.18)),
-                car_materials.glass.clone(),
-                Transform::from_xyz(-0.80, 0.62, 0.28),
-            ),
-            (
-                box_mesh(Vec3::new(0.025, 0.48, 1.18)),
-                car_materials.glass.clone(),
-                Transform::from_xyz(0.80, 0.62, 0.28),
-            ),
-            // Lights.
-            (
-                box_mesh(Vec3::new(0.30, 0.18, 0.055)),
-                car_materials.headlight.clone(),
-                Transform::from_xyz(-0.57, 0.20, -1.855),
-            ),
-            (
-                box_mesh(Vec3::new(0.30, 0.18, 0.055)),
-                car_materials.headlight.clone(),
-                Transform::from_xyz(0.57, 0.20, -1.855),
-            ),
-            (
-                box_mesh(Vec3::new(0.24, 0.16, 0.055)),
-                car_materials.taillight.clone(),
-                Transform::from_xyz(-0.62, 0.18, 1.855),
-            ),
-            (
-                box_mesh(Vec3::new(0.24, 0.16, 0.055)),
-                car_materials.taillight.clone(),
-                Transform::from_xyz(0.62, 0.18, 1.855),
-            ),
-        ];
-        for (mesh, material, transform) in parts {
-            parent.spawn((
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(material),
-                transform,
-            ));
-        }
-
-        // Roll cage: a simple space-frame silhouette rather than a solid cabin.
-        let cage_points = [
-            (Vec3::new(-0.78, 0.18, -0.55), Vec3::new(-0.78, 1.02, -0.55)),
-            (Vec3::new(0.78, 0.18, -0.55), Vec3::new(0.78, 1.02, -0.55)),
-            (Vec3::new(-0.78, 0.18, 1.02), Vec3::new(-0.78, 1.02, 1.02)),
-            (Vec3::new(0.78, 0.18, 1.02), Vec3::new(0.78, 1.02, 1.02)),
-            (Vec3::new(-0.78, 1.02, -0.55), Vec3::new(0.78, 1.02, -0.55)),
-            (Vec3::new(-0.78, 1.02, 1.02), Vec3::new(0.78, 1.02, 1.02)),
-            (Vec3::new(-0.78, 1.02, -0.55), Vec3::new(-0.78, 1.02, 1.02)),
-            (Vec3::new(0.78, 1.02, -0.55), Vec3::new(0.78, 1.02, 1.02)),
-            (Vec3::new(-0.78, 0.30, 1.02), Vec3::new(-0.78, 1.02, -0.55)),
-            (Vec3::new(0.78, 0.30, 1.02), Vec3::new(0.78, 1.02, -0.55)),
-        ];
-        for (start, end) in cage_points {
-            parent.spawn((
-                Mesh3d(meshes.add(unit_box.clone())),
-                MeshMaterial3d(car_materials.accent.clone()),
-                beam_transform(start, end, 0.075),
-            ));
-        }
-
-        // Spare wheel on the rear, with its axle pointing along Z.
-        let spare_rotation = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-        parent.spawn((
-            Mesh3d(meshes.add(cylinder_mesh(
-                definition.wheel_radius * 0.92,
-                definition.wheel_width,
-            ))),
-            MeshMaterial3d(car_materials.rubber.clone()),
-            Transform::from_xyz(0.0, 0.43, 1.94).with_rotation(spare_rotation),
-        ));
-        parent.spawn((
-            Mesh3d(meshes.add(cylinder_mesh(
-                definition.wheel_radius * 0.43,
-                definition.wheel_width * 1.08,
-            ))),
-            MeshMaterial3d(car_materials.metal.clone()),
-            Transform::from_xyz(0.0, 0.43, 1.94).with_rotation(spare_rotation),
-        ));
-
         for (index, mount) in mounts.into_iter().enumerate() {
             parent
                 .spawn((
@@ -326,10 +240,12 @@ pub fn spawn_vehicle(
                         vehicle: root,
                         index,
                         mount,
+                        scale: wheel_scale,
                     },
                     Transform::from_translation(
                         mount - Vec3::Y * definition.suspension_rest_length,
-                    ),
+                    )
+                    .with_scale(wheel_scale),
                     GlobalTransform::default(),
                     Visibility::Visible,
                     InheritedVisibility::default(),
@@ -337,41 +253,136 @@ pub fn spawn_vehicle(
                 ))
                 .with_children(|wheel| {
                     wheel.spawn((
-                        Mesh3d(meshes.add(cylinder_mesh(
-                            definition.wheel_radius,
-                            definition.wheel_width,
-                        ))),
-                        MeshMaterial3d(car_materials.rubber.clone()),
-                        Transform::from_rotation(Quat::from_rotation_z(
-                            std::f32::consts::FRAC_PI_2,
-                        )),
+                        WorldAssetRoot(wheel_scene.clone()),
+                        Name::new("Shared off-road wheel"),
                     ));
-                    wheel.spawn((
-                        Mesh3d(meshes.add(cylinder_mesh(
-                            definition.wheel_radius * 0.46,
-                            definition.wheel_width * 1.08,
-                        ))),
-                        MeshMaterial3d(car_materials.metal.clone()),
-                        Transform::from_rotation(Quat::from_rotation_z(
-                            std::f32::consts::FRAC_PI_2,
-                        )),
-                    ));
-                    // Five simple spokes make wheel rotation readable in chase view.
-                    for spoke in 0..5 {
-                        let angle = spoke as f32 / 5.0 * std::f32::consts::TAU;
-                        wheel.spawn((
-                            Mesh3d(meshes.add(unit_box.clone())),
-                            MeshMaterial3d(car_materials.accent.clone()),
-                            Transform::from_xyz(0.0, (angle).sin() * 0.20, (angle).cos() * 0.20)
-                                .with_rotation(Quat::from_rotation_x(angle))
-                                .with_scale(Vec3::new(definition.wheel_width * 1.10, 0.055, 0.32)),
-                        ));
-                    }
                 });
         }
     });
 
     root
+}
+
+fn ancestor_in_set(entity: Entity, ancestors: &Query<&ChildOf>, set: &HashSet<Entity>) -> bool {
+    let mut current = entity;
+    let mut visited = HashSet::new();
+    while visited.insert(current) {
+        if set.contains(&current) {
+            return true;
+        }
+        let Ok(child_of) = ancestors.get(current) else {
+            return false;
+        };
+        current = child_of.0;
+    }
+    false
+}
+
+fn ancestor_vehicle(
+    entity: Entity,
+    ancestors: &Query<&ChildOf>,
+    vehicles: &Query<Entity, With<Vehicle>>,
+) -> Option<Entity> {
+    let mut current = entity;
+    let mut visited = HashSet::new();
+    while visited.insert(current) {
+        if vehicles.get(current).is_ok() {
+            return Some(current);
+        }
+        current = ancestors.get(current).ok()?.0;
+    }
+    None
+}
+
+/// glTF scenes arrive asynchronously.  Add deformation only after their mesh
+/// entities exist, and clone each mesh so two cars using one GLB cannot modify
+/// each other's vertex buffers.
+pub fn initialize_vehicle_visuals(
+    mut commands: Commands,
+    body_roots: Query<Entity, With<VehicleBody>>,
+    vehicles: Query<Entity, With<Vehicle>>,
+    ancestors: Query<&ChildOf>,
+    mut mesh_entities: Query<(Entity, &mut Mesh3d), Without<DeformableBody>>,
+    mut mesh_assets: ResMut<Assets<Mesh>>,
+) {
+    let body_roots: HashSet<Entity> = body_roots.iter().collect();
+    if body_roots.is_empty() {
+        return;
+    }
+    let body_meshes: HashSet<Entity> = mesh_entities
+        .iter()
+        .map(|(entity, _)| entity)
+        .filter(|entity| ancestor_in_set(*entity, &ancestors, &body_roots))
+        .collect();
+
+    let mut initialized = 0;
+    for (entity, mut mesh_handle) in &mut mesh_entities {
+        if !body_meshes.contains(&entity) {
+            continue;
+        }
+        let Some(vehicle) = ancestor_vehicle(entity, &ancestors, &vehicles) else {
+            continue;
+        };
+        let Some(mesh) = mesh_assets.get(&mesh_handle.0).cloned() else {
+            continue;
+        };
+        let deformation = DeformableBody::new(&mesh);
+        if deformation.rest_positions.is_empty() {
+            continue;
+        }
+        mesh_handle.0 = mesh_assets.add(mesh);
+        commands
+            .entity(entity)
+            .insert((deformation, DeformableVehiclePart { vehicle }));
+        initialized += 1;
+    }
+    if initialized > 0 {
+        debug!("Registered {initialized} imported body meshes for deformation");
+    }
+}
+
+fn ancestor_paint(
+    entity: Entity,
+    ancestors: &Query<&ChildOf>,
+    paints: &Query<&VehiclePaint>,
+) -> Option<VehiclePaint> {
+    let mut current = entity;
+    let mut visited = HashSet::new();
+    while visited.insert(current) {
+        if let Ok(paint) = paints.get(current) {
+            return Some(paint.clone());
+        }
+        current = ancestors.get(current).ok()?.0;
+    }
+    None
+}
+
+/// Blender material names are a small, stable paint contract.  Other imported
+/// materials (rubber, glass, lamps, decals) remain exactly as authored.
+pub fn apply_vehicle_paint(
+    paints: Query<&VehiclePaint>,
+    ancestors: Query<&ChildOf>,
+    mut meshes: Query<(
+        &GltfMaterialName,
+        &ChildOf,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
+) {
+    for (name, child_of, mut mesh_material) in &mut meshes {
+        let Some(paint) = ancestor_paint(child_of.0, &ancestors, &paints) else {
+            continue;
+        };
+        let replacement = match name.0.as_str() {
+            "Paint_Body" => Some(paint.body.clone()),
+            "Paint_Accent" => Some(paint.accent.clone()),
+            _ => None,
+        };
+        if let Some(replacement) = replacement
+            && mesh_material.0 != replacement
+        {
+            mesh_material.0 = replacement;
+        }
+    }
 }
 
 /// Apply driver input and the complete suspension/tire force model once per
@@ -585,20 +596,42 @@ pub fn update_wheel_visuals(
             wheel_visual.mount - Vec3::Y * state.suspension_length.clamp(0.12, 2.0);
         transform.rotation =
             Quat::from_rotation_y(state.steer) * Quat::from_rotation_x(-state.angle);
-        transform.scale = Vec3::ONE;
+        transform.scale = wheel_visual.scale;
     }
 }
 
 pub fn apply_impact_requests(
-    mut vehicles: Query<&mut Vehicle>,
-    mut bodies: Query<&mut DeformableBody>,
+    mut vehicles: Query<(Entity, &mut Vehicle, &GlobalTransform)>,
+    mut bodies: Query<(
+        &mut DeformableBody,
+        &DeformableVehiclePart,
+        &GlobalTransform,
+    )>,
 ) {
-    for mut vehicle in &mut vehicles {
-        let Some(impact) = vehicle.impact.take() else {
-            continue;
-        };
-        if let Ok(mut body) = bodies.get_mut(vehicle.body_entity) {
-            body.impact(impact);
+    let mut requests = Vec::new();
+    for (entity, mut vehicle, root_transform) in &mut vehicles {
+        if let Some(impact) = vehicle.impact.take() {
+            // Store the inverse root transform with the request.  The root's
+            // global transform cancels out of the relative mesh transform,
+            // leaving only the imported node's local placement.
+            requests.push((entity, impact, root_transform.affine().inverse()));
+        }
+    }
+
+    for (vehicle, impact, root_inverse) in requests {
+        for (mut body, part, mesh_transform) in &mut bodies {
+            if part.vehicle != vehicle {
+                continue;
+            }
+            let relative = root_inverse * mesh_transform.affine();
+            let inverse = relative.inverse();
+            body.impact(Impact {
+                local_point: inverse.transform_point3(impact.local_point),
+                local_direction: inverse
+                    .transform_vector3(impact.local_direction)
+                    .normalize_or_zero(),
+                strength: impact.strength,
+            });
         }
     }
 }
@@ -668,7 +701,7 @@ mod tests {
 
     #[test]
     fn deformation_settles_back_to_rest() {
-        let mesh = box_mesh(Vec3::ONE);
+        let mesh = crate::graphics::box_mesh(Vec3::ONE);
         let mut body = DeformableBody::new(&mesh);
         body.impact(Impact {
             local_point: Vec3::ZERO,

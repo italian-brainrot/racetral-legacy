@@ -33,9 +33,40 @@ impl Content {
         let vehicle: VehicleDefinition = read_json(&vehicle_path)?;
         let map: MapDefinition = read_json(&map_path)?;
         vehicle.validate()?;
+        validate_vehicle_assets(root, &vehicle)?;
         map.validate()?;
         Ok(Self { vehicle, map })
     }
+}
+
+fn validate_vehicle_assets(root: &Path, vehicle: &VehicleDefinition) -> Result<(), String> {
+    let assets_root = root.parent().unwrap_or(root);
+    let mut paths = vec![("body", &vehicle.model), ("wheel", &vehicle.wheel_model)];
+    paths.extend(
+        vehicle
+            .fixtures
+            .iter()
+            .map(|fixture| ("fixture", &fixture.asset)),
+    );
+    for (kind, path) in paths {
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return Err(format!(
+                "vehicle {kind} asset must be a relative path inside assets/"
+            ));
+        }
+        let full_path = assets_root.join(path);
+        if !full_path.is_file() {
+            return Err(format!(
+                "vehicle {kind} asset does not exist: {}",
+                full_path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
@@ -71,6 +102,47 @@ pub struct VehicleDefinition {
     pub body_color: String,
     pub accent_color: String,
     pub spawn: [f32; 2],
+    /// glTF scene paths are relative to `assets/`, not to this JSON file.
+    pub model: PathBuf,
+    pub wheel_model: PathBuf,
+    /// Dimensions of the source wheel in its own coordinate system.  Shared
+    /// wheels use a unit radius and width, so these default to 1.0.
+    #[serde(default = "default_wheel_model_radius")]
+    pub wheel_model_radius: f32,
+    #[serde(default = "default_wheel_model_width")]
+    pub wheel_model_width: f32,
+    #[serde(default = "default_collider_size")]
+    pub collider_size: [f32; 3],
+    #[serde(default)]
+    pub fixtures: Vec<FixtureDefinition>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct FixtureDefinition {
+    pub asset: PathBuf,
+    #[serde(default)]
+    pub position: [f32; 3],
+    /// XYZ Euler angles in radians, in the vehicle's Bevy coordinate system.
+    #[serde(default)]
+    pub rotation: [f32; 3],
+    #[serde(default = "default_fixture_scale")]
+    pub scale: [f32; 3],
+}
+
+fn default_wheel_model_radius() -> f32 {
+    1.0
+}
+
+fn default_wheel_model_width() -> f32 {
+    1.0
+}
+
+fn default_collider_size() -> [f32; 3] {
+    [1.62, 0.54, 3.28]
+}
+
+fn default_fixture_scale() -> [f32; 3] {
+    [1.0; 3]
 }
 
 impl VehicleDefinition {
@@ -97,6 +169,38 @@ impl VehicleDefinition {
         }
         if self.spawn.iter().any(|v| !v.is_finite()) {
             return Err("vehicle spawn must be finite".into());
+        }
+        for (name, value) in [
+            ("wheel model radius", self.wheel_model_radius),
+            ("wheel model width", self.wheel_model_width),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(format!("vehicle {name} must be finite and positive"));
+            }
+        }
+        if self
+            .collider_size
+            .iter()
+            .any(|value| !value.is_finite() || *value <= 0.0)
+        {
+            return Err("vehicle collider size must be finite and positive".into());
+        }
+        for fixture in &self.fixtures {
+            if fixture
+                .position
+                .iter()
+                .chain(&fixture.rotation)
+                .any(|value| !value.is_finite())
+                || fixture
+                    .scale
+                    .iter()
+                    .any(|value| !value.is_finite() || *value <= 0.0)
+            {
+                return Err(format!(
+                    "vehicle fixture {} is invalid",
+                    fixture.asset.display()
+                ));
+            }
         }
         Ok(())
     }
@@ -234,5 +338,18 @@ mod tests {
         assert_eq!(map.wrap_x(-50.0), -50.0);
         assert_eq!(map.wrap_x(50.0), -50.0);
         assert!((map.wrap_x(51.0) + 49.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn blender_vehicle_content_and_assets_are_valid() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/content");
+        let content = Content::load_from(&root).expect("base content should load");
+        assert!(content.vehicle.model.ends_with("dune_rattler.glb"));
+        assert!(content.vehicle.wheel_model.ends_with("offroad_wheel.glb"));
+        assert_eq!(content.vehicle.fixtures.len(), 5);
+        assert!(content.vehicle.fixtures.iter().all(|fixture| {
+            let path = root.parent().unwrap().join(&fixture.asset);
+            path.is_file()
+        }));
     }
 }

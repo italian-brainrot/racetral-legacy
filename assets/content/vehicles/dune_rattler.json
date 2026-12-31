@@ -1,13 +1,13 @@
 {
   "id": "dune_rattler",
   "name": "Dune Rattler",
-  "description": "Light rear-wheel-drive off-road pickup",
+  "description": "Light rear-wheel-drive off-road buggy",
   "mass": 1180.0,
   "engine_torque": 760.0,
   "wheel_radius": 0.43,
   "wheel_width": 0.34,
   "wheelbase": 2.65,
-  "track_width": 1.72,
+  "track_width": 1.86,
   "suspension_rest_length": 0.58,
   "suspension_travel": 0.24,
   "spring_rate": 31000.0,
@@ -16,5 +16,34 @@
   "steering_angle": 0.56,
   "body_color": "#d99a38",
   "accent_color": "#26343a",
-  "spawn": [0.0, 0.0]
+  "spawn": [0.0, 0.0],
+  "model": "models/vehicles/dune_rattler.glb",
+  "wheel_model": "models/shared/offroad_wheel.glb",
+  "wheel_model_radius": 1.0,
+  "wheel_model_width": 1.0,
+  "collider_size": [1.72, 0.62, 3.55],
+  "fixtures": [
+    {
+      "asset": "models/shared/fixtures/roll_cage.glb",
+      "position": [0.0, 0.25, 0.0]
+    },
+    {
+      "asset": "models/shared/fixtures/light_bar.glb",
+      "position": [0.0, 1.25, -0.42]
+    },
+    {
+      "asset": "models/shared/fixtures/seat.glb",
+      "position": [0.36, 0.22, 0.15]
+    },
+    {
+      "asset": "models/shared/fixtures/seat.glb",
+      "position": [-0.36, 0.22, 0.15]
+    },
+    {
+      "asset": "models/shared/offroad_wheel.glb",
+      "position": [0.0, 0.35, 1.93],
+      "rotation": [0.0, 1.5707963267948966, 0.0],
+      "scale": [0.28, 0.4, 0.4]
+    }
+  ]
 }

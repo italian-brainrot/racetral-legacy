@@ -9,7 +9,11 @@ mod ui;
 mod vehicle;
 
 use avian3d::prelude::*;
-use bevy::{prelude::*, time::Fixed};
+use bevy::{
+    gltf::{GltfPlugin, convert_coordinates::GltfConvertCoordinates},
+    prelude::*,
+    time::Fixed,
+};
 
 use camera::{CameraMode, spawn_camera, update_camera};
 use content::Content;
@@ -20,9 +24,22 @@ use screenshot::{ScreenshotSettings, screenshot_controls};
 use terrain::{build_terrain, height_at};
 use ui::{spawn_hud, update_hud};
 use vehicle::{
-    FIXED_HZ, Vehicle, apply_impact_requests, recover_vehicle, spawn_vehicle, update_deformation,
-    update_wheel_visuals, vehicle_physics,
+    FIXED_HZ, Vehicle, apply_impact_requests, apply_vehicle_paint, initialize_vehicle_visuals,
+    recover_vehicle, spawn_vehicle, update_deformation, update_wheel_visuals, vehicle_physics,
 };
+
+fn asset_root() -> String {
+    let local = std::path::PathBuf::from("assets");
+    let root = if local.is_dir() {
+        local
+    } else {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets")
+    };
+    root.canonicalize()
+        .unwrap_or(root)
+        .to_string_lossy()
+        .into_owned()
+}
 
 fn main() {
     let content = Content::load().unwrap_or_else(|error| panic!("{error}"));
@@ -36,14 +53,29 @@ fn main() {
     };
     App::new()
         .add_plugins((
-            DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: format!("Racetral — {}", content.map.name),
-                    resolution: (1280, 720).into(),
+            DefaultPlugins
+                .set(AssetPlugin {
+                    file_path: asset_root(),
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: format!("Racetral — {}", content.map.name),
+                        resolution: (1280, 720).into(),
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(GltfPlugin {
+                    // Blender authors vehicles with -Y forward.  glTF's standard
+                    // +Z forward is rotated to Bevy's -Z forward at the scene
+                    // root, leaving node-local deformation spaces untouched.
+                    convert_coordinates: GltfConvertCoordinates {
+                        rotate_scene_entity: true,
+                        rotate_meshes: false,
+                    },
                     ..default()
                 }),
-                ..default()
-            }),
             PhysicsPlugins::default(),
         ))
         .insert_resource(content.clone())
@@ -78,6 +110,8 @@ fn main() {
             (
                 input::begin_frame,
                 apply_commands,
+                initialize_vehicle_visuals,
+                apply_vehicle_paint,
                 update_camera,
                 update_wheel_visuals,
                 apply_impact_requests,
@@ -96,6 +130,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
     content: Res<Content>,
 ) {
     let map = &content.map;
@@ -154,7 +189,7 @@ fn setup(
     let spawn = Vec3::new(spawn_x, height_at(map, spawn_x, spawn_z) + 1.25, spawn_z);
     spawn_vehicle(
         &mut commands,
-        &mut meshes,
+        &asset_server,
         &mut materials,
         content.vehicle.clone(),
         spawn,

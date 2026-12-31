@@ -1,16 +1,36 @@
 # Content mods
 
-The first playable content is data-driven. Edit `manifest.json` to select a
-vehicle and map, then edit the JSON files in `vehicles/` and `maps/` and restart
-the game to try changes without touching Rust.
+The base game content is loaded from ordinary JSON files at startup. Edit
+`manifest.json` to select a vehicle and map, then edit the JSON files in
+`vehicles/` and `maps/` and restart the game to try changes without touching
+Rust.
 
-- `vehicles/dune_rattler.json` describes the chassis, suspension, tires, engine,
-  colors, and spawn offset. Dimensions are metres and forces are SI units.
-- `maps/red_dunes.json` describes the periodic terrain, spawn, lighting, ramps,
-  and static rocks. The terrain wraps at `size`; all dune waves use integer
-  frequencies so opposite edges match. The vehicle spawn offset is added to the
-  map spawn when placing the first car.
+## Vehicles
 
-The procedural builders are the initial mesh format. Vehicle parts and map
-features will gain external mesh loaders as the content pipeline grows; the
-JSON schemas and content IDs are the stable modding boundary for this stage.
+`vehicles/dune_rattler.json` describes the chassis physics, suspension, tires,
+engine, colours, spawn offset, and visual assets. Dimensions are metres and
+forces are SI units.
+
+- `model` is the Blender-exported body GLB.
+- `wheel_model` is a reusable wheel GLB. The supplied wheel is a unit wheel;
+  `wheel_model_radius` and `wheel_model_width` describe its source dimensions.
+- `fixtures` instances reusable GLB scenes such as the roll cage, seats, and
+  light bar. The spare uses `wheel_model` as well, with a fixture transform.
+  Each entry accepts `asset`, `position`, `rotation`, and `scale`.
+- `collider_size` is `[width, height, length]` in game coordinates.
+- `body_color` and `accent_color` override Blender materials named
+  `Paint_Body` and `Paint_Accent`.
+
+Model and fixture paths are relative to `assets/`, not to the JSON file. The
+editable Blender sources and the complete authoring/export workflow are
+documented in `../blender/README.md`.
+
+## Maps
+
+`maps/red_dunes.json` describes the periodic terrain, spawn, lighting, ramps,
+and static rocks. The terrain wraps at `size`; all dune waves use integer
+frequencies so opposite edges match. The vehicle spawn offset is added to the
+map spawn when placing the first car.
+
+The JSON schemas and content IDs are the stable modding boundary. Blender is
+the authoring tool for vehicle meshes; glTF is the runtime interchange format.
