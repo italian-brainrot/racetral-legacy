@@ -14,7 +14,7 @@ Racetral is a racing game and a modern reimagination of 1nsane (2000 video game)
 
 ## Vehicles
 
-The focus will be on adding a huge variety of vehicles including a lot of unusual ones, for example dump truck, WW1 tank, dragster, a road roller, a robot walker, and so on. We will use simple, but realistic low poly models like in 1nsane, and we can have higher quality wheels and textures. All vehicles have 1st person camera.
+The focus will be on adding a huge variety of vehicles including a lot of unusual ones, for example dump truck, WW1 tank, dragster, a road roller, a robot walker, and so on. We will use simple, but realistic low poly models like in 1nsane, and we can have higher quality wheels and textures. All vehicles have a ragdoll driver and a 1st person camera.
 
 ## Physics
 
