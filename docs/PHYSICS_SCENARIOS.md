@@ -117,6 +117,10 @@ significant actor/obstacle contact. Impact detection is adapter-specific. The
 runner pauses fixed simulation while a screenshot is being read back, then
 resumes at the same fixed timestep. A discarded warmup capture happens before
 tick zero so shader compilation does not produce a blank first scenario image.
+For follow cameras, `yaw_offset` is `0` behind the actor and `π/2` at its right
+side. All sedan crash, top fuel dragster, and tank captures use `π/2` for
+consistent side views; the cylinder and car rolling scenarios retain chase
+views.
 
 Telemetry includes actor pose, linear/angular velocity, up/forward vectors,
 maximum panel displacement, wheel spin/load/contact state and impact events.

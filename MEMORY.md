@@ -16,6 +16,9 @@
   A discarded warmup capture prevents blank first images; `--no-screenshots`
   skips it. Reports contain `report.json`, `telemetry.jsonl`, capture statuses,
   warnings and aggregate diagnostics.
+- Sedan crash, top fuel dragster, and tank captures use a `yaw_offset` of π/2
+  for consistent right-side views; cylinder and car rolling retain rear chase
+  views. The convention is documented in `docs/PHYSICS_SCENARIOS.md`.
 - Supplied cases: six sedan wall impacts (8/16/24 m/s at 0/25 degrees), top
   fuel launch, tank spikes, cylinder free roll and car free roll. Scenario
   propulsion is wheel/track torque, not scripted chassis forces. The rolling

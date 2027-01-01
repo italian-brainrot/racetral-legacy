@@ -144,7 +144,7 @@
           "distance": 12,
           "height": 6,
           "look_height": 1,
-          "yaw_offset": 0
+          "yaw_offset": 1.5707963267948966
         }
       },
       {
@@ -155,7 +155,7 @@
           "distance": 11,
           "height": 5,
           "look_height": 1,
-          "yaw_offset": 0.4
+          "yaw_offset": 1.5707963267948966
         }
       },
       {
@@ -166,7 +166,7 @@
           "distance": 12,
           "height": 6,
           "look_height": 1,
-          "yaw_offset": -0.4
+          "yaw_offset": 1.5707963267948966
         }
       },
       {
@@ -177,7 +177,7 @@
           "distance": 12,
           "height": 6,
           "look_height": 1,
-          "yaw_offset": 0
+          "yaw_offset": 1.5707963267948966
         }
       },
       {
@@ -188,7 +188,7 @@
           "distance": 12,
           "height": 6,
           "look_height": 1,
-          "yaw_offset": 0
+          "yaw_offset": 1.5707963267948966
         }
       }
     ],
