@@ -1,5 +1,44 @@
 # Racetral working memory
 
+## Engine-neutral physics scenario harness
+
+- `src/lib.rs` shares the game modules with the standalone
+  `src/bin/physics_scenarios.rs` binary. The binary is not a free-roam mode and
+  does not use the normal content catalog. `scenarios/manifest.json` and the
+  JSON files in `scenarios/` are the engine-neutral input contract.
+- `scenarios::spec` contains validated scenario/case/actor/world/control/
+  capture/telemetry types. `scenarios::PhysicsEngine` is the adapter boundary;
+  `scenarios::avian::AvianAdapter` is the current implementation. A future
+  engine implements that trait and keeps the same JSON and Blender assets.
+- The runner uses a 120 Hz fixed step, waits for asynchronous GLB readiness,
+  initializes chassis and independent wheel velocities together, supports
+  per-wheel initial spin/compression, and pauses for GPU screenshot readback.
+  A discarded warmup capture prevents blank first images; `--no-screenshots`
+  skips it. Reports contain `report.json`, `telemetry.jsonl`, capture statuses,
+  warnings and aggregate diagnostics.
+- Supplied cases: six sedan wall impacts (8/16/24 m/s at 0/25 degrees), top
+  fuel launch, tank spikes, cylinder free roll and car free roll. Scenario
+  propulsion is wheel/track torque, not scripted chassis forces. The rolling
+  car uses zero unpowered `wheel_spin_damping` and matched initial wheel spin.
+- Current Avian limitations are explicit in reports: rigid cylinder tire
+  proxies instead of requested soft tires, bounded chassis-attached soft-body
+  approximation, four hidden wheel proxies plus visual track meshes instead of
+  true continuous tracks, one global driver input, and no guaranteed wheelie.
+  Do not present these proxies as a completed custom tire/track solver.
+- Scenario Blender sources are `assets/blender/scenarios/`; runtime models are
+  `assets/models/scenarios/`. Rebuild all with
+  `tools/build_scenario_blender_assets.sh`. The sedan has separate deformable
+  panels and a wheel GLB; the dragster has distinct front/rear wheel GLBs; the
+  tank has separate body and continuous-track GLBs. Only track-proxy wheel
+  visuals are hidden in scenario worlds.
+- Shared content now supports optional `wheel_corners` per-corner overrides and
+  `wheel_spin_damping` (legacy default 1.8). These preserve ordinary vehicle
+  behavior while allowing the dragster and free-rolling scenario.
+- Validation: 65 library tests plus the main wrap regression pass;
+  `cargo clippy --all-targets -- -D warnings` and `git diff --check` pass.
+  The complete ten-case matrix completed with finite telemetry. See
+  `docs/PHYSICS_SCENARIOS.md` for the contract and commands.
+
 ## Suspension architecture (current)
 
 - `src/suspension.rs` spawns four independent dynamic wheel bodies. Each wheel
@@ -193,7 +232,8 @@
 
 ## Validation
 
-- `cargo test` passes 60 tests. Coverage includes menu/catalog flow, generated
+- `cargo test` passes 66 tests (65 library tests plus the main wrap regression).
+  Coverage includes menu/catalog flow, generated
   previews, surface presets and flat-grid terrain, heightfield heights and
   internal-edge handling, asset references and exact static mesh collision,
   soft-body construction/impact/settling, suspension limits/contact/load/tire

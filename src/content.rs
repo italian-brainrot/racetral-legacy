@@ -160,6 +160,13 @@ fn validate_vehicle_assets(root: &Path, vehicle: &VehicleDefinition) -> Result<(
             paths.push(("suspension axle", axle));
         }
     }
+    if let Some(corners) = &vehicle.wheel_corners {
+        for corner in corners {
+            if let Some(model) = &corner.model {
+                paths.push(("wheel corner", model));
+            }
+        }
+    }
     for (kind, path) in paths {
         validate_asset(assets_root, kind, path)?;
     }
@@ -230,6 +237,10 @@ pub struct VehicleDefinition {
     pub description: String,
     pub mass: f32,
     pub engine_torque: f32,
+    /// Unpowered wheel-spin damping per second. Zero gives a free-rolling
+    /// drivetrain; the legacy gameplay default remains 1.8.
+    #[serde(default = "default_wheel_spin_damping")]
+    pub wheel_spin_damping: f32,
     /// Load-based rolling resistance coefficient (dimensionless).
     #[serde(default = "default_rolling_resistance")]
     pub rolling_resistance: f32,
@@ -271,6 +282,11 @@ pub struct VehicleDefinition {
     #[serde(default)]
     pub preview: Option<PathBuf>,
     pub wheel_model: PathBuf,
+    /// Optional per-corner overrides for vehicles with different front/rear
+    /// wheels or a non-standard drivetrain. The array order remains front-left,
+    /// front-right, rear-left, rear-right. Ordinary vehicles can omit it.
+    #[serde(default)]
+    pub wheel_corners: Option<Vec<WheelCornerDefinition>>,
     /// Dimensions of the source wheel in its own coordinate system.  Shared
     /// wheels use a unit radius and width, so these default to 1.0.
     #[serde(default = "default_wheel_model_radius")]
@@ -287,6 +303,28 @@ pub struct VehicleDefinition {
     /// block and use Racetral's shared double-wishbone assets.
     #[serde(default)]
     pub suspension_assets: Option<SuspensionAssets>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct WheelCornerDefinition {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub mount: [f32; 3],
+    pub radius: f32,
+    pub width: f32,
+    #[serde(default)]
+    pub model: Option<PathBuf>,
+    #[serde(default)]
+    pub source_radius: Option<f32>,
+    #[serde(default)]
+    pub source_width: Option<f32>,
+    #[serde(default)]
+    pub mass: Option<f32>,
+    /// `None` retains the legacy rear-wheel-drive/front-steering convention.
+    #[serde(default)]
+    pub driven: Option<bool>,
+    #[serde(default)]
+    pub steering: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -310,6 +348,10 @@ pub struct FixtureDefinition {
     pub rotation: [f32; 3],
     #[serde(default = "default_unit_scale")]
     pub scale: [f32; 3],
+}
+
+fn default_wheel_spin_damping() -> f32 {
+    1.8
 }
 
 fn default_rolling_resistance() -> f32 {
@@ -346,10 +388,9 @@ fn default_unit_scale() -> [f32; 3] {
 }
 
 impl VehicleDefinition {
-    fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         let positive = [
             ("mass", self.mass),
-            ("engine torque", self.engine_torque),
             ("wheel radius", self.wheel_radius),
             ("wheel width", self.wheel_width),
             ("wheelbase", self.wheelbase),
@@ -375,6 +416,8 @@ impl VehicleDefinition {
             );
         }
         for (name, value) in [
+            ("engine torque", self.engine_torque),
+            ("wheel_spin_damping", self.wheel_spin_damping),
             ("rolling resistance", self.rolling_resistance),
             ("aerodynamic drag", self.aerodynamic_drag),
         ] {
@@ -391,6 +434,33 @@ impl VehicleDefinition {
             }
             if mounts.iter().flatten().any(|value| !value.is_finite()) {
                 return Err("vehicle wheel mounts must be finite".into());
+            }
+        }
+        if self.wheel_mount_positions.is_some() && self.wheel_corners.is_some() {
+            return Err("use either wheel_mounts or wheel_corners, not both".into());
+        }
+        if let Some(corners) = &self.wheel_corners {
+            if corners.len() != 4 {
+                return Err("vehicle wheel_corners must contain exactly four entries".into());
+            }
+            for (index, corner) in corners.iter().enumerate() {
+                if corner.mount.iter().any(|value| !value.is_finite())
+                    || !corner.radius.is_finite()
+                    || !corner.width.is_finite()
+                    || corner.radius <= 0.0
+                    || corner.width <= 0.0
+                    || corner
+                        .mass
+                        .is_some_and(|mass| !mass.is_finite() || mass <= 0.0)
+                    || corner
+                        .source_radius
+                        .is_some_and(|value| !value.is_finite() || value <= 0.0)
+                    || corner
+                        .source_width
+                        .is_some_and(|value| !value.is_finite() || value <= 0.0)
+                {
+                    return Err(format!("vehicle wheel corner {index} is invalid"));
+                }
             }
         }
         for (name, value) in [
@@ -429,6 +499,13 @@ impl VehicleDefinition {
     }
 
     pub fn wheel_mounts(&self) -> [Vec3; 4] {
+        if let Some(corners) = &self.wheel_corners {
+            let mut mounts = [Vec3::ZERO; 4];
+            for (mount, corner) in mounts.iter_mut().zip(corners) {
+                *mount = Vec3::from_array(corner.mount);
+            }
+            return mounts;
+        }
         if let Some(positions) = &self.wheel_mount_positions {
             let mut mounts = [Vec3::ZERO; 4];
             for (mount, position) in mounts.iter_mut().zip(positions) {
@@ -445,6 +522,75 @@ impl VehicleDefinition {
             Vec3::new(-half_track, -0.12, half_wheelbase),
             Vec3::new(half_track, -0.12, half_wheelbase),
         ]
+    }
+
+    pub fn wheel_radius(&self, index: usize) -> f32 {
+        self.wheel_corners
+            .as_ref()
+            .and_then(|corners| corners.get(index))
+            .map_or(self.wheel_radius, |corner| corner.radius)
+    }
+
+    pub fn wheel_width(&self, index: usize) -> f32 {
+        self.wheel_corners
+            .as_ref()
+            .and_then(|corners| corners.get(index))
+            .map_or(self.wheel_width, |corner| corner.width)
+    }
+
+    pub fn wheel_model(&self, index: usize) -> &Path {
+        self.wheel_corners
+            .as_ref()
+            .and_then(|corners| corners.get(index))
+            .and_then(|corner| corner.model.as_deref())
+            .unwrap_or(&self.wheel_model)
+    }
+
+    pub fn wheel_source_radius(&self, index: usize) -> f32 {
+        self.wheel_corners
+            .as_ref()
+            .and_then(|corners| corners.get(index))
+            .and_then(|corner| corner.source_radius)
+            .unwrap_or(self.wheel_model_radius)
+    }
+
+    pub fn wheel_source_width(&self, index: usize) -> f32 {
+        self.wheel_corners
+            .as_ref()
+            .and_then(|corners| corners.get(index))
+            .and_then(|corner| corner.source_width)
+            .unwrap_or(self.wheel_model_width)
+    }
+
+    pub fn wheel_id(&self, index: usize) -> Option<&str> {
+        self.wheel_corners
+            .as_ref()
+            .and_then(|corners| corners.get(index))
+            .and_then(|corner| corner.id.as_deref())
+    }
+
+    pub fn wheel_mass(&self, index: usize) -> f32 {
+        self.wheel_corners
+            .as_ref()
+            .and_then(|corners| corners.get(index))
+            .and_then(|corner| corner.mass)
+            .unwrap_or(self.wheel_mass)
+    }
+
+    pub fn wheel_driven(&self, index: usize) -> bool {
+        self.wheel_corners
+            .as_ref()
+            .and_then(|corners| corners.get(index))
+            .and_then(|corner| corner.driven)
+            .unwrap_or(index >= 2)
+    }
+
+    pub fn wheel_steering(&self, index: usize) -> bool {
+        self.wheel_corners
+            .as_ref()
+            .and_then(|corners| corners.get(index))
+            .and_then(|corner| corner.steering)
+            .unwrap_or(index < 2)
     }
 
     /// Wheel-center position at a given suspension length in chassis space.
@@ -737,6 +883,7 @@ mod tests {
             SuspensionType::IndependentDoubleWishbone
         );
         assert_eq!(legacy.wheel_mass, 35.0);
+        assert_eq!(legacy.wheel_spin_damping, 1.8);
         assert!(legacy.suspension_assets.is_none());
     }
 

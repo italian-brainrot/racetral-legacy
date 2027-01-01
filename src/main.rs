@@ -1,19 +1,7 @@
-mod camera;
-mod content;
-mod control;
-mod fast_forward;
-mod graphics;
-mod input;
-mod menu;
-mod model;
-mod previews;
-mod screenshot;
-mod softbody;
-mod stress;
-mod suspension;
-mod terrain;
-mod ui;
-mod vehicle;
+use racetral::{
+    camera, content, control, fast_forward, graphics, input, menu, model, previews, screenshot,
+    softbody, stress, suspension, terrain, ui, vehicle,
+};
 
 use std::time::Duration;
 
@@ -503,7 +491,7 @@ mod tests {
         let chassis = app
             .world_mut()
             .spawn((
-                Vehicle::new_for_test(definition),
+                Vehicle::new(definition),
                 Position(chassis_position),
                 Transform::from_translation(chassis_position),
             ))

@@ -1,0 +1,322 @@
+{
+  "schema_version": 1,
+  "id": "sedan_crash",
+  "description": "1970s sedan wall impacts at several speeds and yaw angles; captures include impact and deformation.",
+  "base": {
+    "id": "sedan_crash_base",
+    "description": "70s sedan impact base",
+    "world": {
+      "gravity": [
+        0,
+        -9.81,
+        0
+      ],
+      "terrain": {
+        "kind": "flat",
+        "size": 180,
+        "resolution": 64,
+        "amplitude": 0,
+        "frequency": 0,
+        "spike_height": 0,
+        "spike_spacing": 2,
+        "seed": 0
+      },
+      "obstacles": [
+        {
+          "id": "wall",
+          "kind": "box",
+          "position": [
+            0,
+            1.5,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "size": [
+            18,
+            3,
+            1
+          ],
+          "friction": 0.9,
+          "restitution": 0.05
+        }
+      ]
+    },
+    "actors": [
+      {
+        "id": "sedan",
+        "kind": "wheeled_vehicle",
+        "model": "models/scenarios/sedan_1970s/body.glb",
+        "position": [
+          0,
+          0.61,
+          12
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "velocity": [
+          0,
+          0,
+          0
+        ],
+        "angular_velocity": [
+          0,
+          0,
+          0
+        ],
+        "dimensions": [
+          1.98,
+          1.3,
+          5.41
+        ],
+        "mass": 1450,
+        "soft_body": true,
+        "wheels": [
+          {
+            "id": "front_left",
+            "mount": [
+              -0.89,
+              0.03,
+              -1.5
+            ],
+            "radius": 0.36,
+            "width": 0.24,
+            "model": "models/scenarios/sedan_1970s/wheel.glb",
+            "source_radius": 0.36,
+            "source_width": 0.24,
+            "mass": 28,
+            "driven": false,
+            "steering": true,
+            "initial_omega": 0,
+            "initial_compression": 0.17
+          },
+          {
+            "id": "front_right",
+            "mount": [
+              0.89,
+              0.03,
+              -1.5
+            ],
+            "radius": 0.36,
+            "width": 0.24,
+            "model": "models/scenarios/sedan_1970s/wheel.glb",
+            "source_radius": 0.36,
+            "source_width": 0.24,
+            "mass": 28,
+            "driven": false,
+            "steering": true,
+            "initial_omega": 0,
+            "initial_compression": 0.17
+          },
+          {
+            "id": "rear_left",
+            "mount": [
+              -0.89,
+              0.03,
+              1.5
+            ],
+            "radius": 0.36,
+            "width": 0.24,
+            "model": "models/scenarios/sedan_1970s/wheel.glb",
+            "source_radius": 0.36,
+            "source_width": 0.24,
+            "mass": 28,
+            "driven": true,
+            "steering": false,
+            "initial_omega": 0,
+            "initial_compression": 0.17
+          },
+          {
+            "id": "rear_right",
+            "mount": [
+              0.89,
+              0.03,
+              1.5
+            ],
+            "radius": 0.36,
+            "width": 0.24,
+            "model": "models/scenarios/sedan_1970s/wheel.glb",
+            "source_radius": 0.36,
+            "source_width": 0.24,
+            "mass": 28,
+            "driven": true,
+            "steering": false,
+            "initial_omega": 0,
+            "initial_compression": 0.17
+          }
+        ],
+        "suspension": {
+          "rest_length": 0.45,
+          "travel": 0.18,
+          "spring_rate": 28000,
+          "damper": 3000
+        },
+        "tire": {
+          "friction": 1.05,
+          "rolling_resistance": 0.012,
+          "aerodynamic_drag": 0.35,
+          "soft": true
+        },
+        "drivetrain": {
+          "torque_per_wheel": 1800
+        }
+      }
+    ],
+    "controls": [
+      {
+        "tick": 0,
+        "throttle": 1,
+        "steering": 0,
+        "brake": 0,
+        "handbrake": false
+      },
+      {
+        "tick": 300,
+        "throttle": 0,
+        "steering": 0,
+        "brake": 0,
+        "handbrake": false
+      }
+    ],
+    "captures": [
+      {
+        "name": "approach",
+        "tick": 6,
+        "camera": {
+          "follow": "sedan",
+          "distance": 9,
+          "height": 4,
+          "look_height": 0.8,
+          "yaw_offset": 0
+        }
+      },
+      {
+        "name": "impact",
+        "impact_delay_ticks": 0,
+        "camera": {
+          "follow": "sedan",
+          "distance": 8,
+          "height": 3,
+          "look_height": 0.7,
+          "yaw_offset": 0
+        }
+      },
+      {
+        "name": "deformation",
+        "impact_delay_ticks": 8,
+        "camera": {
+          "follow": "sedan",
+          "distance": 6,
+          "height": 2.4,
+          "look_height": 0.6,
+          "yaw_offset": 0
+        }
+      },
+      {
+        "name": "aftermath",
+        "tick": 350,
+        "camera": {
+          "follow": "sedan",
+          "distance": 10,
+          "height": 4.5,
+          "look_height": 0.8,
+          "yaw_offset": 0
+        }
+      }
+    ],
+    "telemetry_every_ticks": 3,
+    "duration_ticks": 360
+  },
+  "cases": [
+    {
+      "id": "sedan_8m_s_0deg",
+      "description": "8 m/s impact at 0 degrees yaw",
+      "rotation": [
+        0,
+        0.0,
+        0
+      ],
+      "velocity": [
+        -0.0,
+        0,
+        -8.0
+      ]
+    },
+    {
+      "id": "sedan_16m_s_0deg",
+      "description": "16 m/s impact at 0 degrees yaw",
+      "rotation": [
+        0,
+        0.0,
+        0
+      ],
+      "velocity": [
+        -0.0,
+        0,
+        -16.0
+      ]
+    },
+    {
+      "id": "sedan_24m_s_0deg",
+      "description": "24 m/s impact at 0 degrees yaw",
+      "rotation": [
+        0,
+        0.0,
+        0
+      ],
+      "velocity": [
+        -0.0,
+        0,
+        -24.0
+      ]
+    },
+    {
+      "id": "sedan_8m_s_25deg",
+      "description": "8 m/s impact at 25 degrees yaw",
+      "rotation": [
+        0,
+        0.4363323129985824,
+        0
+      ],
+      "velocity": [
+        -3.3809460939255955,
+        0,
+        -7.2504622962931995
+      ]
+    },
+    {
+      "id": "sedan_16m_s_25deg",
+      "description": "16 m/s impact at 25 degrees yaw",
+      "rotation": [
+        0,
+        0.4363323129985824,
+        0
+      ],
+      "velocity": [
+        -6.761892187851191,
+        0,
+        -14.500924592586399
+      ]
+    },
+    {
+      "id": "sedan_24m_s_25deg",
+      "description": "24 m/s impact at 25 degrees yaw",
+      "rotation": [
+        0,
+        0.4363323129985824,
+        0
+      ],
+      "velocity": [
+        -10.142838281776786,
+        0,
+        -21.751386888879598
+      ]
+    }
+  ]
+}

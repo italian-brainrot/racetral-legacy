@@ -6,6 +6,16 @@ files in `assets/models/` are runtime assets. Do not edit the GLBs by hand.
 Procedural runtime rock meshes and hand-written rock collision dimensions are
 not part of the content workflow.
 
+## Physics scenario assets
+
+The engine-neutral benchmark has separate editable sources in
+`assets/blender/scenarios/` and runtime models in `assets/models/scenarios/`.
+They are not part of the free-roam catalog. Rebuild the sedan, top-fuel
+dragster and tank with `tools/build_scenario_blender_assets.sh`; see
+`docs/PHYSICS_SCENARIOS.md` for the scenario contract and individual export
+commands. Body, wheel and continuous-track collections are exported separately
+so a physics adapter can choose its own collision and deformation model.
+
 ## Rebuild the supplied assets
 
 From the repository root:

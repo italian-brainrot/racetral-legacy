@@ -253,28 +253,28 @@ pub fn spawn_wheel_assemblies(
     let rest_length = definition.suspension_rest_length;
     let minimum_length = definition.minimum_suspension_length();
     let maximum_length = definition.maximum_suspension_length();
-    let wheel_scale = Vec3::new(
-        definition.wheel_width / definition.wheel_model_width,
-        definition.wheel_radius / definition.wheel_model_radius,
-        definition.wheel_radius / definition.wheel_model_radius,
-    );
-    let wheel_scene = scene_handle(asset_server, &definition.wheel_model);
     let (hub_path, link_path, coilover_path, axle_path) = suspension_asset_paths(definition);
     let hub_scene = scene_handle(asset_server, std::path::Path::new(&hub_path));
     let link_scene = scene_handle(asset_server, std::path::Path::new(&link_path));
     let coilover_scene = scene_handle(asset_server, std::path::Path::new(&coilover_path));
     let axle_scene = scene_handle(asset_server, std::path::Path::new(&axle_path));
-    let cylinder_volume = std::f32::consts::PI
-        * definition.wheel_radius
-        * definition.wheel_radius
-        * definition.wheel_width;
-    let wheel_density = definition.wheel_mass / cylinder_volume;
-    let suspension_frequency =
-        (definition.spring_rate / definition.wheel_mass).sqrt() / std::f32::consts::TAU;
-    let suspension_damping = definition.damper
-        / (2.0 * (definition.spring_rate * definition.wheel_mass).sqrt()).max(0.001);
 
     for (index, mount) in definition.wheel_mounts().into_iter().enumerate() {
+        let wheel_radius = definition.wheel_radius(index);
+        let wheel_width = definition.wheel_width(index);
+        let wheel_mass = definition.wheel_mass(index);
+        let wheel_scale = Vec3::new(
+            wheel_width / definition.wheel_source_width(index),
+            wheel_radius / definition.wheel_source_radius(index),
+            wheel_radius / definition.wheel_source_radius(index),
+        );
+        let wheel_scene = scene_handle(asset_server, definition.wheel_model(index));
+        let cylinder_volume = std::f32::consts::PI * wheel_radius * wheel_radius * wheel_width;
+        let wheel_density = wheel_mass / cylinder_volume;
+        let suspension_frequency =
+            (definition.spring_rate / wheel_mass).sqrt() / std::f32::consts::TAU;
+        let suspension_damping =
+            definition.damper / (2.0 * (definition.spring_rate * wheel_mass).sqrt()).max(0.001);
         let center_local = mount - Vec3::Y * rest_length;
         let center_world = spawn_position + spawn_rotation * center_local;
         let wheel = commands
@@ -296,7 +296,7 @@ pub fn spawn_wheel_assemblies(
         // X, matching the Blender wheel and the visual steering rotation.
         let collision = commands
             .spawn((
-                Collider::cylinder(definition.wheel_radius, definition.wheel_width),
+                Collider::cylinder(wheel_radius, wheel_width),
                 ColliderDensity(wheel_density),
                 Friction {
                     dynamic_coefficient: 0.0,

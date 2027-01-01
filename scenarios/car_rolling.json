@@ -1,0 +1,190 @@
+{
+  "schema_version": 1,
+  "id": "car_rolling",
+  "description": "A car with matched initial wheel roll should remain stable on a flat surface.",
+  "base": {
+    "id": "car_flat",
+    "description": "Free rolling car, no throttle",
+    "world": {
+      "gravity": [
+        0,
+        -9.81,
+        0
+      ],
+      "terrain": {
+        "kind": "flat",
+        "size": 180,
+        "resolution": 64,
+        "amplitude": 0,
+        "frequency": 0,
+        "spike_height": 0,
+        "spike_spacing": 2,
+        "seed": 0
+      },
+      "obstacles": []
+    },
+    "actors": [
+      {
+        "id": "car",
+        "kind": "wheeled_vehicle",
+        "model": "models/scenarios/sedan_1970s/body.glb",
+        "position": [
+          0,
+          0.61,
+          10
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "velocity": [
+          0,
+          0,
+          -8
+        ],
+        "angular_velocity": [
+          0,
+          0,
+          0
+        ],
+        "dimensions": [
+          1.98,
+          1.3,
+          5.41
+        ],
+        "mass": 1450,
+        "soft_body": true,
+        "wheels": [
+          {
+            "id": "front_left",
+            "mount": [
+              -0.89,
+              0.03,
+              -1.5
+            ],
+            "radius": 0.36,
+            "width": 0.24,
+            "model": "models/scenarios/sedan_1970s/wheel.glb",
+            "source_radius": 0.36,
+            "source_width": 0.24,
+            "mass": 28,
+            "driven": false,
+            "steering": true,
+            "initial_omega": 22.22222222222222,
+            "initial_compression": 0.17
+          },
+          {
+            "id": "front_right",
+            "mount": [
+              0.89,
+              0.03,
+              -1.5
+            ],
+            "radius": 0.36,
+            "width": 0.24,
+            "model": "models/scenarios/sedan_1970s/wheel.glb",
+            "source_radius": 0.36,
+            "source_width": 0.24,
+            "mass": 28,
+            "driven": false,
+            "steering": true,
+            "initial_omega": 22.22222222222222,
+            "initial_compression": 0.17
+          },
+          {
+            "id": "rear_left",
+            "mount": [
+              -0.89,
+              0.03,
+              1.5
+            ],
+            "radius": 0.36,
+            "width": 0.24,
+            "model": "models/scenarios/sedan_1970s/wheel.glb",
+            "source_radius": 0.36,
+            "source_width": 0.24,
+            "mass": 28,
+            "driven": false,
+            "steering": false,
+            "initial_omega": 22.22222222222222,
+            "initial_compression": 0.17
+          },
+          {
+            "id": "rear_right",
+            "mount": [
+              0.89,
+              0.03,
+              1.5
+            ],
+            "radius": 0.36,
+            "width": 0.24,
+            "model": "models/scenarios/sedan_1970s/wheel.glb",
+            "source_radius": 0.36,
+            "source_width": 0.24,
+            "mass": 28,
+            "driven": false,
+            "steering": false,
+            "initial_omega": 22.22222222222222,
+            "initial_compression": 0.17
+          }
+        ],
+        "suspension": {
+          "rest_length": 0.45,
+          "travel": 0.18,
+          "spring_rate": 28000,
+          "damper": 3000
+        },
+        "tire": {
+          "friction": 1.05,
+          "rolling_resistance": 0.0,
+          "aerodynamic_drag": 0.0,
+          "soft": false
+        },
+        "drivetrain": {
+          "torque_per_wheel": 0,
+          "wheel_spin_damping": 0.0
+        }
+      }
+    ],
+    "controls": [],
+    "captures": [
+      {
+        "name": "rolling",
+        "tick": 30,
+        "camera": {
+          "follow": "car",
+          "distance": 9,
+          "height": 4,
+          "look_height": 0.8,
+          "yaw_offset": 0
+        }
+      },
+      {
+        "name": "mid_roll",
+        "tick": 180,
+        "camera": {
+          "follow": "car",
+          "distance": 9,
+          "height": 4,
+          "look_height": 0.8,
+          "yaw_offset": 0
+        }
+      },
+      {
+        "name": "end",
+        "tick": 350,
+        "camera": {
+          "follow": "car",
+          "distance": 9,
+          "height": 4,
+          "look_height": 0.8,
+          "yaw_offset": 0
+        }
+      }
+    ],
+    "telemetry_every_ticks": 3,
+    "duration_ticks": 360
+  },
+  "cases": []
+}

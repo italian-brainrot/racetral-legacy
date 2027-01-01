@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "id": "tank_bumpy",
+  "description": "Tracked tank driving over deterministic bumpy and spiky terrain.",
+  "base": {
+    "id": "tank_spikes",
+    "description": "Full-throttle traversal of rough terrain",
+    "world": {
+      "gravity": [
+        0,
+        -9.81,
+        0
+      ],
+      "terrain": {
+        "kind": "spikes",
+        "size": 140,
+        "resolution": 280,
+        "amplitude": 0.22,
+        "frequency": 1.4,
+        "spike_height": 0.55,
+        "spike_spacing": 2,
+        "seed": 17
+      },
+      "obstacles": []
+    },
+    "actors": [
+      {
+        "id": "tank",
+        "kind": "tracked_vehicle",
+        "model": "models/scenarios/tank/body.glb",
+        "position": [
+          0,
+          1.268,
+          45
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "velocity": [
+          0,
+          0,
+          0
+        ],
+        "angular_velocity": [
+          0,
+          0,
+          0
+        ],
+        "dimensions": [
+          3.28,
+          2.7,
+          6.75
+        ],
+        "mass": 12000,
+        "soft_body": false,
+        "tracks": [
+          {
+            "id": "left",
+            "model": "models/scenarios/tank/track_left.glb",
+            "position": [
+              -1.28,
+              -0.82,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "length": 3.4,
+            "width": 0.6,
+            "radius": 0.42,
+            "drive": 1,
+            "initial_compression": 0.05
+          },
+          {
+            "id": "right",
+            "model": "models/scenarios/tank/track_right.glb",
+            "position": [
+              1.28,
+              -0.82,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "length": 3.4,
+            "width": 0.6,
+            "radius": 0.42,
+            "drive": 1,
+            "initial_compression": 0.05
+          }
+        ],
+        "suspension": {
+          "rest_length": 0.25,
+          "travel": 0.12,
+          "spring_rate": 180000,
+          "damper": 18000
+        },
+        "tire": {
+          "friction": 1,
+          "rolling_resistance": 0.02,
+          "aerodynamic_drag": 0,
+          "soft": false
+        },
+        "drivetrain": {
+          "torque_per_wheel": 6000
+        }
+      }
+    ],
+    "controls": [
+      {
+        "tick": 0,
+        "throttle": 0.75,
+        "steering": 0,
+        "brake": 0,
+        "handbrake": false
+      },
+      {
+        "tick": 360,
+        "throttle": 0.55,
+        "steering": 0.15,
+        "brake": 0,
+        "handbrake": false
+      },
+      {
+        "tick": 600,
+        "throttle": 0,
+        "steering": 0,
+        "brake": 0,
+        "handbrake": false
+      }
+    ],
+    "captures": [
+      {
+        "name": "approach",
+        "tick": 60,
+        "camera": {
+          "follow": "tank",
+          "distance": 12,
+          "height": 6,
+          "look_height": 1,
+          "yaw_offset": 0
+        }
+      },
+      {
+        "name": "rough_terrain",
+        "tick": 180,
+        "camera": {
+          "follow": "tank",
+          "distance": 11,
+          "height": 5,
+          "look_height": 1,
+          "yaw_offset": 0.4
+        }
+      },
+      {
+        "name": "spikes",
+        "tick": 360,
+        "camera": {
+          "follow": "tank",
+          "distance": 12,
+          "height": 6,
+          "look_height": 1,
+          "yaw_offset": -0.4
+        }
+      },
+      {
+        "name": "later",
+        "tick": 600,
+        "camera": {
+          "follow": "tank",
+          "distance": 12,
+          "height": 6,
+          "look_height": 1,
+          "yaw_offset": 0
+        }
+      },
+      {
+        "name": "settled",
+        "tick": 700,
+        "camera": {
+          "follow": "tank",
+          "distance": 12,
+          "height": 6,
+          "look_height": 1,
+          "yaw_offset": 0
+        }
+      }
+    ],
+    "telemetry_every_ticks": 3,
+    "duration_ticks": 720
+  },
+  "cases": []
+}

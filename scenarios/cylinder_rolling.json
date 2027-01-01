@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "id": "cylinder_rolling",
+  "description": "A cylinder with matched initial rolling velocity should not bounce on flat ground.",
+  "base": {
+    "id": "cylinder_flat",
+    "description": "Free rolling cylinder, no continuing input",
+    "world": {
+      "gravity": [
+        0,
+        -9.81,
+        0
+      ],
+      "terrain": {
+        "kind": "flat",
+        "size": 80,
+        "resolution": 32,
+        "amplitude": 0,
+        "frequency": 0,
+        "spike_height": 0,
+        "spike_spacing": 2,
+        "seed": 0
+      },
+      "obstacles": []
+    },
+    "actors": [
+      {
+        "id": "roller",
+        "kind": "cylinder",
+        "position": [
+          0,
+          0.5,
+          10
+        ],
+        "rotation": [
+          0,
+          0,
+          1.5707963267948966
+        ],
+        "velocity": [
+          0,
+          0,
+          -8
+        ],
+        "angular_velocity": [
+          -16,
+          0,
+          0
+        ],
+        "radius": 0.5,
+        "height": 1.2,
+        "mass": 80,
+        "color": "#C87533"
+      }
+    ],
+    "controls": [],
+    "captures": [
+      {
+        "name": "rolling",
+        "tick": 30,
+        "camera": {
+          "follow": "roller",
+          "distance": 7,
+          "height": 3,
+          "look_height": 0.5,
+          "yaw_offset": 0
+        }
+      },
+      {
+        "name": "mid_roll",
+        "tick": 180,
+        "camera": {
+          "follow": "roller",
+          "distance": 7,
+          "height": 3,
+          "look_height": 0.5,
+          "yaw_offset": 0
+        }
+      },
+      {
+        "name": "end",
+        "tick": 350,
+        "camera": {
+          "follow": "roller",
+          "distance": 7,
+          "height": 3,
+          "look_height": 0.5,
+          "yaw_offset": 0
+        }
+      }
+    ],
+    "telemetry_every_ticks": 3,
+    "duration_ticks": 360
+  },
+  "cases": []
+}

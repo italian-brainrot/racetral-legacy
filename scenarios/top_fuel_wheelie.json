@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "id": "top_fuel_wheelie",
+  "description": "Top fuel dragster launch with rear-wheel torque, wheelspin and wheelie stress test.",
+  "base": {
+    "id": "top_fuel_launch",
+    "description": "Full-throttle launch from rest",
+    "world": {
+      "gravity": [
+        0,
+        -9.81,
+        0
+      ],
+      "terrain": {
+        "kind": "flat",
+        "size": 220,
+        "resolution": 64,
+        "amplitude": 0,
+        "frequency": 0,
+        "spike_height": 0,
+        "spike_spacing": 2,
+        "seed": 0
+      },
+      "obstacles": []
+    },
+    "actors": [
+      {
+        "id": "dragster",
+        "kind": "wheeled_vehicle",
+        "model": "models/scenarios/top_fuel_dragster/body.glb",
+        "position": [
+          0,
+          0.65,
+          20
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "velocity": [
+          0,
+          0,
+          0
+        ],
+        "angular_velocity": [
+          0,
+          0,
+          0
+        ],
+        "dimensions": [
+          1.5,
+          1.4,
+          6.5
+        ],
+        "mass": 1100,
+        "soft_body": true,
+        "wheels": [
+          {
+            "id": "front_left",
+            "mount": [
+              -0.86,
+              0.105,
+              -1.9
+            ],
+            "radius": 0.23,
+            "width": 0.12,
+            "model": "models/scenarios/top_fuel_dragster/wheel_front.glb",
+            "source_radius": 0.23,
+            "source_width": 0.12,
+            "mass": 18,
+            "driven": false,
+            "steering": true,
+            "initial_omega": 0,
+            "initial_compression": 0.025
+          },
+          {
+            "id": "front_right",
+            "mount": [
+              0.86,
+              0.105,
+              -1.9
+            ],
+            "radius": 0.23,
+            "width": 0.12,
+            "model": "models/scenarios/top_fuel_dragster/wheel_front.glb",
+            "source_radius": 0.23,
+            "source_width": 0.12,
+            "mass": 18,
+            "driven": false,
+            "steering": true,
+            "initial_omega": 0,
+            "initial_compression": 0.025
+          },
+          {
+            "id": "rear_left",
+            "mount": [
+              -1.11,
+              0.304775,
+              2.15
+            ],
+            "radius": 0.48,
+            "width": 0.42,
+            "model": "models/scenarios/top_fuel_dragster/wheel_rear.glb",
+            "source_radius": 0.48,
+            "source_width": 0.42,
+            "mass": 45,
+            "driven": true,
+            "steering": false,
+            "initial_omega": 0,
+            "initial_compression": 0.075225
+          },
+          {
+            "id": "rear_right",
+            "mount": [
+              1.11,
+              0.304775,
+              2.15
+            ],
+            "radius": 0.48,
+            "width": 0.42,
+            "model": "models/scenarios/top_fuel_dragster/wheel_rear.glb",
+            "source_radius": 0.48,
+            "source_width": 0.42,
+            "mass": 45,
+            "driven": true,
+            "steering": false,
+            "initial_omega": 0,
+            "initial_compression": 0.075225
+          }
+        ],
+        "suspension": {
+          "rest_length": 0.55,
+          "travel": 0.22,
+          "spring_rate": 60000,
+          "damper": 5000
+        },
+        "tire": {
+          "friction": 1.25,
+          "rolling_resistance": 0.008,
+          "aerodynamic_drag": 0.25,
+          "soft": true
+        },
+        "drivetrain": {
+          "torque_per_wheel": 7000
+        }
+      }
+    ],
+    "controls": [
+      {
+        "tick": 0,
+        "throttle": 1,
+        "steering": 0,
+        "brake": 0,
+        "handbrake": false
+      },
+      {
+        "tick": 600,
+        "throttle": 0,
+        "steering": 0,
+        "brake": 0,
+        "handbrake": false
+      }
+    ],
+    "captures": [
+      {
+        "name": "launch",
+        "tick": 30,
+        "camera": {
+          "follow": "dragster",
+          "distance": 11,
+          "height": 4.5,
+          "look_height": 0.8,
+          "yaw_offset": 1.1
+        }
+      },
+      {
+        "name": "wheelspin",
+        "tick": 120,
+        "camera": {
+          "follow": "dragster",
+          "distance": 10,
+          "height": 3.5,
+          "look_height": 0.7,
+          "yaw_offset": 1.3
+        }
+      },
+      {
+        "name": "wheelie",
+        "tick": 240,
+        "camera": {
+          "follow": "dragster",
+          "distance": 11,
+          "height": 4,
+          "look_height": 0.8,
+          "yaw_offset": 1.3
+        }
+      },
+      {
+        "name": "after_wheelie",
+        "tick": 420,
+        "camera": {
+          "follow": "dragster",
+          "distance": 12,
+          "height": 5,
+          "look_height": 1,
+          "yaw_offset": 1.1
+        }
+      },
+      {
+        "name": "settled",
+        "tick": 700,
+        "camera": {
+          "follow": "dragster",
+          "distance": 12,
+          "height": 5,
+          "look_height": 1,
+          "yaw_offset": 0
+        }
+      }
+    ],
+    "telemetry_every_ticks": 2,
+    "duration_ticks": 720
+  },
+  "cases": []
+}

@@ -84,6 +84,24 @@ commands. The vehicle and suspension authoring/physics contract is in
 reference those GLBs directly. See `CONTROL.md` for the socket protocol,
 windowless headless test runs, and screenshot CLI options.
 
+## Physics scenario benchmark
+
+The standalone `physics_scenarios` binary runs engine-neutral crash, wheelspin,
+rough-terrain and rolling-stability scenarios without entering free roam. It
+writes fixed-tick telemetry, aggregate diagnostics and optional headless GPU
+screenshots. The current Avian adapter reports its rigid-tire and track-proxy
+limitations explicitly; future physics engines can implement the same scenario
+contract without changing the Blender assets.
+
+```sh
+cargo run --bin physics_scenarios -- --list
+env -u DISPLAY -u WAYLAND_DISPLAY cargo run --bin physics_scenarios -- \
+  --scenario sedan_crash --case sedan_16m_s_0deg
+```
+
+See `docs/PHYSICS_SCENARIOS.md` for the scenario format, output layout, model
+rebuild command and adapter limitations.
+
 ## Development
 
 ```sh

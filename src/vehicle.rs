@@ -45,16 +45,13 @@ pub struct Vehicle {
     /// Contact manifolds are stored in world space. A wrap or wheel reset moves
     /// the bodies without moving the previous step's manifolds, so tire forces
     /// must wait for one narrow-phase refresh instead of using stale points.
-    pub(crate) contacts_stale: bool,
+    /// Internal contact invalidation flag, public only so the game binary can
+    /// use the shared wrapping system after the library extraction.
+    pub contacts_stale: bool,
 }
 
 impl Vehicle {
-    #[cfg(test)]
-    pub(crate) fn new_for_test(definition: VehicleDefinition) -> Self {
-        Self::new(definition)
-    }
-
-    fn new(definition: VehicleDefinition) -> Self {
+    pub fn new(definition: VehicleDefinition) -> Self {
         let wheels = std::array::from_fn(|_| WheelState {
             suspension_length: definition.suspension_rest_length,
             ..default()
@@ -245,12 +242,12 @@ pub enum Surface {
 /// Marks the root of a glTF body scene.  Only descendants of this root are
 /// candidates for soft-body deformation.
 #[derive(Component)]
-pub(crate) struct VehicleBody;
+pub struct VehicleBody;
 
 /// Marks a separately instanced fixture scene.  Fixtures are rigid, but their
 /// meshes still contribute to the vehicle's generated compound collider.
 #[derive(Component)]
-pub(crate) struct VehicleFixture;
+pub struct VehicleFixture;
 
 /// The JSON box is only a loading fallback.  It is removed as soon as the
 /// first model-derived collider is available.
@@ -266,7 +263,7 @@ pub struct VehicleCollision {
 /// retain their Blender materials while JSON colours override named paint
 /// materials on any number of vehicles.
 #[derive(Component, Clone)]
-pub(crate) struct VehiclePaint {
+pub struct VehiclePaint {
     body: Handle<StandardMaterial>,
     accent: Handle<StandardMaterial>,
 }
@@ -849,6 +846,7 @@ pub fn vehicle_physics(
         };
         let definition = vehicle.definition.clone();
         let index = wheel_body.index;
+        let wheel_radius = definition.wheel_radius(index);
         let root_position = chassis_forces.position();
         let root_rotation = chassis_forces.rotation();
         let root_up = root_rotation * Vec3::Y;
@@ -870,7 +868,11 @@ pub fn vehicle_physics(
         let suspension_velocity =
             (wheel_forces.velocity_at_point(wheel_anchor) - mount_velocity).dot(down);
         let mut state = vehicle.wheels[index];
-        state.steer = if index < 2 { vehicle.steering } else { 0.0 };
+        state.steer = if definition.wheel_steering(index) {
+            vehicle.steering
+        } else {
+            0.0
+        };
         state.suspension_length = if length.is_finite() {
             length
         } else {
@@ -948,9 +950,13 @@ pub fn vehicle_physics(
             let contact_velocity = mount_velocity;
             let wheel_forward_speed = contact_velocity.dot(wheel_forward);
             let lateral_speed = contact_velocity.dot(wheel_right);
-            let rolling_speed = omega * definition.wheel_radius;
-            let lateral_grip = if handbrake && index >= 2 { 0.32 } else { 1.0 };
-            let driven = index >= 2;
+            let rolling_speed = omega * wheel_radius;
+            let lateral_grip = if handbrake && definition.wheel_driven(index) {
+                0.32
+            } else {
+                1.0
+            };
+            let driven = definition.wheel_driven(index);
             let torque_direction = if vehicle.reverse { -1.0 } else { 1.0 };
             let torque_curve = 1.0 - 0.42 * (rolling_speed.abs() / 48.0).clamp(0.0, 1.0);
             let drive_torque = if driven && vehicle.throttle > 0.0 {
@@ -965,7 +971,7 @@ pub fn vehicle_physics(
                 omega,
                 wheel_forward_speed,
                 lateral_speed,
-                definition.wheel_radius,
+                wheel_radius,
                 tire_friction,
                 tire_load,
                 lateral_grip,
@@ -980,7 +986,7 @@ pub fn vehicle_physics(
                     omega -= omega.signum() * brake_delta;
                 }
             } else if vehicle.throttle == 0.0 {
-                omega *= (1.0 - dt * 1.8).max(0.0);
+                omega *= (1.0 - dt * definition.wheel_spin_damping).max(0.0);
             }
             omega = omega.clamp(-150.0, 150.0);
 
@@ -991,7 +997,7 @@ pub fn vehicle_physics(
                 omega,
                 wheel_forward_speed,
                 lateral_speed,
-                definition.wheel_radius,
+                wheel_radius,
                 tire_friction,
                 tire_load,
                 lateral_grip,
@@ -1028,7 +1034,7 @@ pub fn vehicle_physics(
         } else {
             state.load = 0.0;
             if vehicle.throttle == 0.0 {
-                omega *= (1.0 - dt * 1.8).max(0.0);
+                omega *= (1.0 - dt * definition.wheel_spin_damping).max(0.0);
             }
         }
 

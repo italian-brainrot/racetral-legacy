@@ -63,7 +63,8 @@ and damper coefficient is N·s/m.
 | Field | Meaning / requirement |
 | --- | --- |
 | `mass` | Chassis mass. Each wheel has an additional unsprung `wheel_mass`; total vehicle mass is the sum. |
-| `engine_torque` | Torque applied to each driven wheel before the speed curve. |
+| `engine_torque` | Torque applied to each driven wheel before the speed curve. Zero is valid for a free-rolling test vehicle. |
+| `wheel_spin_damping` | Unpowered wheel-spin damping per second; defaults to `1.8`. Zero gives free rolling. |
 | `wheel_radius`, `wheel_width` | Physical tire dimensions used by both the visual wheel and its cylinder collider. |
 | `wheelbase`, `track_width` | Legacy/default wheel layout dimensions. |
 | `wheel_mounts` | Optional array of exactly four `[x, y, z]` mount positions, ordered front-left, front-right, rear-left, rear-right. Omit it to use the legacy track/wheelbase layout with mount height `-0.12`. |
@@ -80,6 +81,17 @@ and damper coefficient is N·s/m.
 | `suspension_assets` | Optional `{hub, link, coilover, axle?}` GLB paths. `axle` is used for rear independent half-shafts and may be omitted. |
 | `fixtures` | Rigid GLB instances such as cages, seats, lights, and the spare wheel. |
 | `body_color`, `accent_color` | Replacements for Blender materials named `Paint_Body` and `Paint_Accent`. |
+
+### Per-corner wheel overrides
+
+`wheel_corners` is an optional array of exactly four entries in the same
+front-left, front-right, rear-left, rear-right order as `wheel_mounts`. Each
+entry can override `mount`, `radius`, `width`, `model`, `source_radius`,
+`source_width`, `mass`, `driven`, `steering`, and a diagnostic `id`. If it is
+omitted, the legacy global wheel fields and rear-drive/front-steering rules
+apply. Do not combine `wheel_corners` with the legacy `wheel_mounts` field.
+This is useful for different front/rear wheels; it does not make a dependent
+axle independent or provide tracked locomotion.
 
 Example suspension block:
 
